@@ -1,0 +1,122 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
+
+async function getToken(): Promise<string | null> {
+  return AsyncStorage.getItem('token');
+}
+
+async function request(path: string, options: RequestInit = {}) {
+  const token = await getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const res = await fetch(`${BASE_URL}/api${path}`, { ...options, headers });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Errore sconosciuto' }));
+    throw new Error(err.detail || `Errore ${res.status}`);
+  }
+  return res.json();
+}
+
+export const api = {
+  // Auth
+  register: (data: { name: string; email: string; password: string; regione: string; provincia: string; accepted_privacy: boolean; accepted_rules: boolean }) =>
+    request('/auth/register', { method: 'POST', body: JSON.stringify(data) }),
+  login: (data: { email: string; password: string }) =>
+    request('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
+  getMe: () => request('/auth/me'),
+  verifyEmail: (token: string) =>
+    request(`/auth/verify-email?token=${token}`, { method: 'POST' }),
+  resendVerification: () =>
+    request('/auth/resend-verification', { method: 'POST' }),
+  forgotPassword: (email: string) =>
+    request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
+  resetPassword: (token: string, new_password: string) =>
+    request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, new_password }) }),
+
+  // Users
+  updateLocation: (data: { latitude: number; longitude: number; neighborhood: string; regione?: string; provincia?: string }) =>
+    request('/users/location', { method: 'PUT', body: JSON.stringify(data) }),
+  updateAvatar: (avatar: string) =>
+    request('/users/avatar', { method: 'PUT', body: JSON.stringify({ avatar }) }),
+  getUser: (id: string) => request(`/users/${id}`),
+  deleteAccount: () => request('/users/me', { method: 'DELETE' }),
+  getUserRatings: (userId: string) => request(`/users/${userId}/ratings`),
+
+  // Macro Areas
+  getMacroAreas: () => request('/macro-areas'),
+
+  // Listings
+  getListings: (params?: Record<string, any>) => {
+    const qs = params ? '?' + new URLSearchParams(
+      Object.entries(params).filter(([_, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)])
+    ).toString() : '';
+    return request(`/listings${qs}`);
+  },
+  getListing: (id: string) => request(`/listings/${id}`),
+  createListing: (data: any) =>
+    request('/listings', { method: 'POST', body: JSON.stringify(data) }),
+  updateListing: (id: string, data: any) =>
+    request(`/listings/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteListing: (id: string) =>
+    request(`/listings/${id}`, { method: 'DELETE' }),
+
+  // Stripe Checkout
+  createCheckout: (listing_id: string, origin_url: string) =>
+    request('/checkout/create', { method: 'POST', body: JSON.stringify({ listing_id, origin_url }) }),
+  checkPaymentStatus: (session_id: string) =>
+    request(`/checkout/status/${session_id}`),
+
+  // Transactions
+  getTransactions: () => request('/transactions'),
+
+  // Chats
+  getChats: () => request('/chats'),
+  getChat: (id: string) => request(`/chats/${id}`),
+  sendMessage: (chatId: string, text: string) =>
+    request(`/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+
+  // Categories
+  getCategories: () => request('/categories'),
+
+  // Admin
+  getAdminUsers: () => request('/admin/users'),
+  deleteAdminUser: (id: string) => request(`/admin/users/${id}`, { method: 'DELETE' }),
+  getAdminReports: () => request('/admin/reports'),
+  updateReport: (reportId: string, status: string) =>
+    request(`/admin/reports/${reportId}?status=${status}`, { method: 'PUT' }),
+
+  // Reports
+  createReport: (data: { reported_type: string; reported_id: string; reason: string; description?: string }) =>
+    request('/reports', { method: 'POST', body: JSON.stringify(data) }),
+
+  // Ratings
+  createRating: (data: { transaction_id: string; rating: number; comment?: string }) =>
+    request('/ratings', { method: 'POST', body: JSON.stringify(data) }),
+  canRateTransaction: (transactionId: string) =>
+    request(`/transactions/${transactionId}/can-rate`),
+
+  // Valuations
+  createValuationCheckout: (data: {
+    images: string[];
+    category: string;
+    dating: string;
+    condition: string;
+    description: string;
+    brand?: string;
+    origin_url: string;
+  }) => request('/valuations/create-checkout', { method: 'POST', body: JSON.stringify(data) }),
+  checkValuationStatus: (sessionId: string, valuationId: string) =>
+    request(`/valuations/status/${sessionId}?valuation_id=${valuationId}`),
+  getValuations: () => request('/valuations'),
+  getValuation: (id: string) => request(`/valuations/${id}`),
+  sendValuationMessage: (valuationId: string, text: string) =>
+    request(`/valuations/${valuationId}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  getAdminValuations: () => request('/admin/valuations'),
+  completeValuation: (valuationId: string, estimatedValue: number, operatorNotes: string) =>
+    request(`/valuations/${valuationId}/complete?estimated_value=${estimatedValue}&operator_notes=${encodeURIComponent(operatorNotes)}`, { method: 'PUT' }),
+};

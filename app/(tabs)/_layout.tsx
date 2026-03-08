@@ -1,0 +1,91 @@
+import React from 'react';
+import { Tabs } from 'expo-router';
+import { View, StyleSheet, Platform } from 'react-native';
+import { Home, Search, PlusCircle, MessageCircle, User } from 'lucide-react-native';
+import { COLORS, SHADOW } from '../../src/theme';
+
+export default function TabLayout() {
+  return (
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        tabBarStyle: styles.tabBar,
+        tabBarActiveTintColor: COLORS.brand.primary,
+        tabBarInactiveTintColor: COLORS.text.muted,
+        tabBarLabelStyle: styles.tabLabel,
+        tabBarItemStyle: styles.tabItem,
+      }}
+    >
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: 'Home',
+          tabBarIcon: ({ color, size }) => <Home size={size} color={color} strokeWidth={1.5} />,
+        }}
+      />
+      <Tabs.Screen
+        name="search"
+        options={{
+          title: 'Cerca',
+          tabBarIcon: ({ color, size }) => <Search size={size} color={color} strokeWidth={1.5} />,
+        }}
+      />
+      <Tabs.Screen
+        name="create"
+        options={{
+          title: 'Vendi',
+          tabBarIcon: ({ color }) => (
+            <View style={styles.createBtn}>
+              <PlusCircle size={28} color={COLORS.text.inverse} strokeWidth={1.5} />
+            </View>
+          ),
+          tabBarLabel: () => null,
+        }}
+      />
+      <Tabs.Screen
+        name="chats"
+        options={{
+          title: 'Chat',
+          tabBarIcon: ({ color, size }) => <MessageCircle size={size} color={color} strokeWidth={1.5} />,
+        }}
+      />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'Profilo',
+          tabBarIcon: ({ color, size }) => <User size={size} color={color} strokeWidth={1.5} />,
+        }}
+      />
+    </Tabs>
+  );
+}
+
+const styles = StyleSheet.create({
+  tabBar: {
+    backgroundColor: COLORS.bg.primary,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border.light,
+    height: Platform.OS === 'ios' ? 88 : 64,
+    paddingBottom: Platform.OS === 'ios' ? 28 : 8,
+    paddingTop: 8,
+    ...SHADOW.soft,
+  },
+  tabLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  tabItem: {
+    paddingTop: 4,
+  },
+  createBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: COLORS.brand.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: -16,
+    ...SHADOW.floating,
+  },
+});
