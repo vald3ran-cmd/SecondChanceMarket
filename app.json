@@ -22,7 +22,7 @@
     },
     "android": {
       "package": "store.secondchancemarket.app",
-      "versionCode": 1,
+      "versionCode": 4,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#2D5A3D"
