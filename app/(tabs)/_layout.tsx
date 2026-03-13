@@ -2,14 +2,22 @@ import React from 'react';
 import { Tabs } from 'expo-router';
 import { View, StyleSheet, Platform } from 'react-native';
 import { Home, Search, PlusCircle, MessageCircle, User } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SHADOW } from '../../src/theme';
 
 export default function TabLayout() {
+  const insets = useSafeAreaInsets();
+  const bottomPadding = Math.max(insets.bottom, 16);
+  
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarStyle: styles.tabBar,
+        tabBarStyle: {
+          ...styles.tabBar,
+          height: 60 + bottomPadding,
+          paddingBottom: bottomPadding,
+        },
         tabBarActiveTintColor: COLORS.brand.primary,
         tabBarInactiveTintColor: COLORS.text.muted,
         tabBarLabelStyle: styles.tabLabel,
@@ -65,8 +73,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bg.primary,
     borderTopWidth: 1,
     borderTopColor: COLORS.border.light,
-    height: Platform.OS === 'ios' ? 88 : 64,
-    paddingBottom: Platform.OS === 'ios' ? 28 : 8,
     paddingTop: 8,
     ...SHADOW.soft,
   },
