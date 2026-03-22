@@ -145,10 +145,10 @@ export default function HomeScreen() {
           <View>
             <View style={styles.header}>
               <View>
-                <Text style={styles.greeting}>Ciao, {user?.name?.split(' ')[0]}</Text>
+                <Text style={styles.greeting}>Ciao, {user?.name?.split(' ')[0] || 'Ospite'}</Text>
                 <View style={styles.locationRow}>
                   <MapPin size={14} color={COLORS.brand.primary} strokeWidth={1.5} />
-                  <Text style={styles.locationText}>{user?.neighborhood || 'Roma, Lazio'}</Text>
+                  <Text style={styles.locationText}>{user?.neighborhood || 'Scopri il tuo quartiere'}</Text>
                 </View>
               </View>
               <Image
@@ -157,6 +157,17 @@ export default function HomeScreen() {
                 resizeMode="contain"
               />
             </View>
+
+            {!user && (
+              <TouchableOpacity
+                testID="login-banner"
+                style={styles.loginBanner}
+                onPress={() => router.push('/login')}
+              >
+                <Text style={styles.loginBannerText}>Accedi per vendere, comprare e chattare</Text>
+                <Text style={styles.loginBannerBtn}>Accedi</Text>
+              </TouchableOpacity>
+            )}
 
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Categorie</Text>
@@ -273,6 +284,14 @@ const styles = StyleSheet.create({
   emptyContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: SPACING.xxl },
   emptyText: { fontSize: 16, fontFamily: FONTS.bodySemiBold, color: COLORS.text.secondary, marginTop: SPACING.md },
   emptySubtext: { fontSize: 13, fontFamily: FONTS.body, color: COLORS.text.muted, marginTop: SPACING.xs },
+  loginBanner: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    backgroundColor: COLORS.brand.secondary + '15', borderRadius: RADIUS.md,
+    padding: SPACING.md, marginBottom: SPACING.lg,
+    borderWidth: 1, borderColor: COLORS.brand.secondary + '30',
+  },
+  loginBannerText: { fontSize: 13, fontFamily: FONTS.bodySemiBold, color: COLORS.text.secondary, flex: 1 },
+  loginBannerBtn: { fontSize: 14, fontFamily: FONTS.bodyBold, color: COLORS.brand.secondary, marginLeft: SPACING.sm },
   valuationBanner: {
     flexDirection: 'row', alignItems: 'center',
     backgroundColor: COLORS.brand.primary + '10',

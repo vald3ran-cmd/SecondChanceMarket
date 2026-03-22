@@ -34,9 +34,9 @@
   "submit": {
     "production": {
       "ios": {
-        "appleId": "YOUR_APPLE_ID",
-        "ascAppId": "YOUR_APP_STORE_CONNECT_APP_ID",
-        "appleTeamId": "YOUR_TEAM_ID"
+        "appleId": "cancer0377@yahoo.it",
+        "ascAppId": "6760282634",
+        "appleTeamId": "C97253HXX4"
       },
       "android": {
         "serviceAccountKeyPath": "./google-service-account.json",

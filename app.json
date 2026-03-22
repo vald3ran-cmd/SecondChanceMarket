@@ -11,18 +11,20 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "store.secondchancemarket.app",
-      "buildNumber": "1",
+      "buildNumber": "5",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Scegli foto per il tuo profilo e annunci",
         "NSCameraUsageDescription": "Scatta foto per i tuoi annunci",
         "UIBackgroundModes": [
+          "remote-notification",
           "remote-notification"
-        ]
+        ],
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "package": "store.secondchancemarket.app",
-      "versionCode": 6,
+      "versionCode": 10,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#2D5A3D"

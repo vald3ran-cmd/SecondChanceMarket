@@ -108,6 +108,20 @@ export default function LoginScreen() {
             >
               <Text style={styles.forgotText}>Password dimenticata?</Text>
             </TouchableOpacity>
+
+            <View style={styles.guestDivider}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>oppure</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <TouchableOpacity 
+              testID="guest-access-btn"
+              style={styles.guestBtn} 
+              onPress={() => router.replace('/(tabs)')}
+            >
+              <Text style={styles.guestBtnText}>Continua come ospite</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -167,4 +181,33 @@ const styles = StyleSheet.create({
   linkTextBold: { fontSize: 14, fontFamily: FONTS.bodyBold, color: COLORS.brand.primary },
   forgotContainer: { alignItems: 'center', marginTop: SPACING.md },
   forgotText: { fontSize: 14, fontFamily: FONTS.body, color: COLORS.text.muted },
+  guestDivider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 32,
+    marginBottom: 16,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: COLORS.border.light,
+  },
+  dividerText: {
+    marginHorizontal: 16,
+    fontSize: 13,
+    fontFamily: FONTS.body,
+    color: COLORS.text.muted,
+  },
+  guestBtn: {
+    borderWidth: 1.5,
+    borderColor: COLORS.brand.primary,
+    borderRadius: RADIUS.full,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  guestBtnText: {
+    fontSize: 16,
+    fontFamily: FONTS.bodySemiBold,
+    color: COLORS.brand.primary,
+  },
 });

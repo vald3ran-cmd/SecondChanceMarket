@@ -5,18 +5,14 @@ import { useAuth } from '../src/auth';
 import { COLORS } from '../src/theme';
 
 export default function Index() {
-  const { user, loading } = useAuth();
+  const { loading } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
     if (!loading) {
-      if (user) {
-        router.replace('/(tabs)');
-      } else {
-        router.replace('/login');
-      }
+      router.replace('/(tabs)');
     }
-  }, [loading, user]);
+  }, [loading]);
 
   return (
     <View style={styles.container}>

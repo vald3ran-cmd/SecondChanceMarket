@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, ChevronDown, MapPin } from 'lucide-react-native';
+import { ArrowLeft, ChevronDown, MapPin, Search } from 'lucide-react-native';
 import { useAuth } from '../src/auth';
 import { api } from '../src/api';
 import { COLORS, SPACING, RADIUS, FONTS } from '../src/theme';
@@ -31,6 +31,7 @@ export default function RegisterScreen() {
   const [showProvince, setShowProvince] = useState(false);
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
   const [acceptedRules, setAcceptedRules] = useState(false);
+  const [provinciaSearch, setProvinciaSearch] = useState('');
   const { register } = useAuth();
   const router = useRouter();
 
@@ -40,6 +41,10 @@ export default function RegisterScreen() {
 
   const currentRegion = macroAreas.find(a => a.regione === selectedRegione);
   const provinces = currentRegion?.province || [];
+  
+  const filteredProvinces = provinciaSearch 
+    ? provinces.filter(prov => prov.nome.toLowerCase().startsWith(provinciaSearch.toLowerCase()))
+    : provinces;
 
   async function handleRegister() {
     if (!name.trim() || !email.trim() || !password.trim()) {
@@ -124,7 +129,6 @@ export default function RegisterScreen() {
               secureTextEntry
             />
 
-            {/* Macro Area Selection */}
             <View style={styles.areaSection}>
               <View style={styles.areaTitleRow}>
                 <MapPin size={16} color={COLORS.brand.primary} strokeWidth={1.5} />
@@ -153,6 +157,7 @@ export default function RegisterScreen() {
                         onPress={() => {
                           setSelectedRegione(area.regione);
                           setSelectedProvincia('');
+                          setProvinciaSearch('');
                           setShowRegioni(false);
                         }}
                       >
@@ -172,7 +177,7 @@ export default function RegisterScreen() {
                   <TouchableOpacity
                     testID="provincia-selector"
                     style={styles.selector}
-                    onPress={() => { setShowProvince(!showProvince); setShowRegioni(false); }}
+                    onPress={() => { setShowProvince(!showProvince); setShowRegioni(false); setProvinciaSearch(''); }}
                   >
                     <Text style={[styles.selectorText, !selectedProvincia && { color: COLORS.text.muted }]}>
                       {selectedProvincia || 'Seleziona provincia'}
@@ -181,22 +186,41 @@ export default function RegisterScreen() {
                   </TouchableOpacity>
                   {showProvince && (
                     <View style={styles.dropdown}>
+                      <View style={styles.searchContainer}>
+                        <Search size={16} color={COLORS.text.muted} strokeWidth={1.5} />
+                        <TextInput
+                          style={styles.searchInput}
+                          placeholder="Cerca provincia..."
+                          placeholderTextColor={COLORS.text.muted}
+                          value={provinciaSearch}
+                          onChangeText={setProvinciaSearch}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                        />
+                      </View>
                       <ScrollView style={styles.dropdownScroll} nestedScrollEnabled>
-                        {provinces.map(prov => (
-                          <TouchableOpacity
-                            testID={`provincia-${prov.nome}`}
-                            key={prov.nome}
-                            style={[styles.dropdownItem, selectedProvincia === prov.nome && styles.dropdownItemActive]}
-                            onPress={() => {
-                              setSelectedProvincia(prov.nome);
-                              setShowProvince(false);
-                            }}
-                          >
-                            <Text style={[styles.dropdownText, selectedProvincia === prov.nome && { color: COLORS.brand.primary, fontWeight: '600' }]}>
-                              {prov.nome}
-                            </Text>
-                          </TouchableOpacity>
-                        ))}
+                        {filteredProvinces.length > 0 ? (
+                          filteredProvinces.map(prov => (
+                            <TouchableOpacity
+                              testID={`provincia-${prov.nome}`}
+                              key={prov.nome}
+                              style={[styles.dropdownItem, selectedProvincia === prov.nome && styles.dropdownItemActive]}
+                              onPress={() => {
+                                setSelectedProvincia(prov.nome);
+                                setShowProvince(false);
+                                setProvinciaSearch('');
+                              }}
+                            >
+                              <Text style={[styles.dropdownText, selectedProvincia === prov.nome && { color: COLORS.brand.primary, fontWeight: '600' }]}>
+                                {prov.nome}
+                              </Text>
+                            </TouchableOpacity>
+                          ))
+                        ) : (
+                          <View style={styles.noResults}>
+                            <Text style={styles.noResultsText}>Nessuna provincia trovata</Text>
+                          </View>
+                        )}
                       </ScrollView>
                     </View>
                   )}
@@ -204,7 +228,6 @@ export default function RegisterScreen() {
               ) : null}
             </View>
 
-            {/* Legal acceptance */}
             <View style={styles.legalSection}>
               <TouchableOpacity
                 testID="accept-privacy-checkbox"
@@ -256,6 +279,20 @@ export default function RegisterScreen() {
             <TouchableOpacity testID="go-to-login-btn" style={styles.linkContainer} onPress={() => router.back()}>
               <Text style={styles.linkText}>Hai già un account? </Text>
               <Text style={styles.linkTextBold}>Accedi</Text>
+            </TouchableOpacity>
+
+            <View style={styles.guestDivider}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>oppure</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <TouchableOpacity 
+              testID="guest-access-btn"
+              style={styles.guestBtn} 
+              onPress={() => router.replace('/(tabs)')}
+            >
+              <Text style={styles.guestBtnText}>Continua come ospite</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -315,6 +352,23 @@ const styles = StyleSheet.create({
   dropdownItemActive: { backgroundColor: COLORS.brand.primary + '10' },
   dropdownText: { fontSize: 14, color: COLORS.text.primary },
   dropdownCount: { fontSize: 11, color: COLORS.text.muted },
+  searchContainer: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm,
+    borderBottomWidth: 1, borderBottomColor: COLORS.border.light,
+    backgroundColor: COLORS.bg.tertiary,
+  },
+  searchInput: {
+    flex: 1, marginLeft: SPACING.sm,
+    fontSize: 14, fontFamily: FONTS.body, color: COLORS.text.primary,
+    paddingVertical: 4,
+  },
+  noResults: {
+    padding: SPACING.md, alignItems: 'center',
+  },
+  noResultsText: {
+    fontSize: 13, fontFamily: FONTS.body, color: COLORS.text.muted,
+  },
   button: {
     backgroundColor: COLORS.brand.primary, borderRadius: RADIUS.full,
     paddingVertical: 16, alignItems: 'center', marginTop: SPACING.sm,
@@ -323,7 +377,7 @@ const styles = StyleSheet.create({
   buttonText: { color: COLORS.text.inverse, fontSize: 16, fontWeight: '700' },
   linkContainer: {
     flexDirection: 'row', justifyContent: 'center',
-    marginTop: SPACING.lg, paddingVertical: SPACING.sm, marginBottom: SPACING.xxl,
+    marginTop: SPACING.lg, paddingVertical: SPACING.sm,
   },
   linkText: { fontSize: 14, fontFamily: FONTS.body, color: COLORS.text.secondary },
   linkTextBold: { fontSize: 14, fontFamily: FONTS.bodyBold, color: COLORS.brand.primary },
@@ -346,4 +400,34 @@ const styles = StyleSheet.create({
   checkmark: { color: COLORS.text.inverse, fontSize: 14, fontFamily: FONTS.bodyBold },
   checkboxLabel: { fontSize: 13, fontFamily: FONTS.body, color: COLORS.text.secondary },
   legalLink: { fontSize: 13, fontFamily: FONTS.bodyBold, color: COLORS.brand.primary, textDecorationLine: 'underline' },
+  guestDivider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 24,
+    marginBottom: 16,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: COLORS.border.light,
+  },
+  dividerText: {
+    marginHorizontal: 16,
+    fontSize: 13,
+    fontFamily: FONTS.body,
+    color: COLORS.text.muted,
+  },
+  guestBtn: {
+    borderWidth: 1.5,
+    borderColor: COLORS.brand.primary,
+    borderRadius: RADIUS.full,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginBottom: SPACING.xxl,
+  },
+  guestBtnText: {
+    fontSize: 16,
+    fontFamily: FONTS.bodySemiBold,
+    color: COLORS.brand.primary,
+  },
 });
