@@ -24,8 +24,19 @@ async function request(path: string, options: RequestInit = {}) {
 
 export const api = {
   // Auth
-  register: (data: { name: string; email: string; password: string; regione: string; provincia: string; accepted_privacy: boolean; accepted_rules: boolean }) =>
-    request('/auth/register', { method: 'POST', body: JSON.stringify(data) }),
+  register: (data: {
+    name: string;
+    email: string;
+    password: string;
+    paese?: string;
+    citta?: string;
+    latitude?: number;
+    longitude?: number;
+    regione?: string;
+    provincia?: string;
+    accepted_privacy: boolean;
+    accepted_rules: boolean;
+  }) => request('/auth/register', { method: 'POST', body: JSON.stringify(data) }),
   login: (data: { email: string; password: string }) =>
     request('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
   getMe: () => request('/auth/me'),
@@ -39,15 +50,22 @@ export const api = {
     request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, new_password }) }),
 
   // Users
-  updateLocation: (data: { latitude: number; longitude: number; neighborhood: string; regione?: string; provincia?: string }) =>
-    request('/users/location', { method: 'PUT', body: JSON.stringify(data) }),
+  updateLocation: (data: {
+    latitude: number;
+    longitude: number;
+    neighborhood?: string;
+    paese?: string;
+    citta?: string;
+    regione?: string;
+    provincia?: string;
+  }) => request('/users/location', { method: 'PUT', body: JSON.stringify(data) }),
   updateAvatar: (avatar: string) =>
     request('/users/avatar', { method: 'PUT', body: JSON.stringify({ avatar }) }),
   getUser: (id: string) => request(`/users/${id}`),
   deleteAccount: () => request('/users/me', { method: 'DELETE' }),
   getUserRatings: (userId: string) => request(`/users/${userId}/ratings`),
 
-  // Macro Areas
+  // Macro Areas (kept for backwards compatibility)
   getMacroAreas: () => request('/macro-areas'),
 
   // Listings
@@ -89,6 +107,8 @@ export const api = {
   getAdminReports: () => request('/admin/reports'),
   updateReport: (reportId: string, status: string) =>
     request(`/admin/reports/${reportId}?status=${status}`, { method: 'PUT' }),
+  getAdminListings: () => request('/admin/listings'),
+  deleteAdminListing: (id: string) => request(`/admin/listings/${id}`, { method: 'DELETE' }),
 
   // Reports
   createReport: (data: { reported_type: string; reported_id: string; reason: string; description?: string }) =>

@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import {
   View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView,
-  KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Dimensions
+  KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Dimensions, Image, ActionSheetIOS
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import {
-  Camera, X, ChevronDown, Smartphone, Shirt, Armchair, Bike, BookOpen, Package
+  Camera, X, ChevronDown, Smartphone, Shirt, Armchair, Bike, BookOpen, Package, ImageIcon
 } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
@@ -35,7 +35,73 @@ export default function CreateScreen() {
   const [showCategories, setShowCategories] = useState(false);
   const [showConditions, setShowConditions] = useState(false);
 
+  // Require login to create listings
+  if (!user) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <ScreenBackground />
+        <View style={styles.loginRequired}>
+          <Package size={64} color={COLORS.text.muted} strokeWidth={1} />
+          <Text style={styles.loginTitle}>Accedi per vendere</Text>
+          <Text style={styles.loginSubtitle}>Devi effettuare l'accesso per pubblicare annunci</Text>
+          <TouchableOpacity style={styles.loginBtn} onPress={() => router.push('/login')}>
+            <Text style={styles.loginBtnText}>Accedi</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => router.push('/register')}>
+            <Text style={styles.registerLink}>Non hai un account? Registrati</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   async function pickImage() {
+    // Mostra opzioni: Fotocamera o Libreria
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          options: ['Annulla', 'Scatta Foto', 'Scegli dalla Libreria'],
+          cancelButtonIndex: 0,
+        },
+        async (buttonIndex) => {
+          if (buttonIndex === 1) {
+            await launchCamera();
+          } else if (buttonIndex === 2) {
+            await launchLibrary();
+          }
+        }
+      );
+    } else {
+      // Android: Alert con opzioni
+      Alert.alert(
+        'Aggiungi Foto',
+        'Come vuoi aggiungere la foto?',
+        [
+          { text: 'Annulla', style: 'cancel' },
+          { text: 'Scatta Foto', onPress: launchCamera },
+          { text: 'Libreria', onPress: launchLibrary },
+        ]
+      );
+    }
+  }
+
+  async function launchCamera() {
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permesso necessario', 'Serve accesso alla fotocamera per scattare foto');
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      allowsEditing: true,
+      quality: 0.5,
+      base64: true,
+    });
+    if (!result.canceled && result.assets[0].base64) {
+      setImages(prev => [...prev, `data:image/jpeg;base64,${result.assets[0].base64}`]);
+    }
+  }
+
+  async function launchLibrary() {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
       Alert.alert('Permesso necessario', 'Serve accesso alla galleria per aggiungere foto');
@@ -100,13 +166,11 @@ export default function CreateScreen() {
           <Text style={styles.pageSubtitle}>Dai una seconda chance ai tuoi oggetti</Text>
 
           {/* Images */}
-          <Text style={styles.label}>Foto</Text>
+          <Text style={styles.label}>Foto (max 5)</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.imageScroll}>
             {images.map((img, i) => (
               <View key={i} style={styles.imageThumb}>
-                <View style={styles.imagePlaceholder}>
-                  <Text style={styles.imageIndex}>{i + 1}</Text>
-                </View>
+                <Image source={{ uri: img }} style={styles.imagePreview} />
                 <TouchableOpacity
                   testID={`remove-image-${i}`}
                   style={styles.removeBtn}
@@ -262,11 +326,9 @@ const styles = StyleSheet.create({
   textArea: { minHeight: 100, textAlignVertical: 'top' },
   imageScroll: { marginBottom: SPACING.lg },
   imageThumb: { width: 80, height: 80, borderRadius: RADIUS.sm, marginRight: SPACING.sm, overflow: 'hidden' },
-  imagePlaceholder: {
-    flex: 1, backgroundColor: COLORS.bg.tertiary,
-    justifyContent: 'center', alignItems: 'center',
+  imagePreview: {
+    width: '100%', height: '100%', resizeMode: 'cover',
   },
-  imageIndex: { fontSize: 20, fontWeight: '700', color: COLORS.brand.primaryLight },
   removeBtn: {
     position: 'absolute', top: 4, right: 4,
     width: 22, height: 22, borderRadius: 11,
@@ -302,4 +364,10 @@ const styles = StyleSheet.create({
     paddingVertical: 16, alignItems: 'center', marginTop: SPACING.md,
   },
   submitText: { color: COLORS.text.inverse, fontSize: 16, fontWeight: '700' },
+  loginRequired: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.xl },
+  loginTitle: { fontSize: 22, fontFamily: FONTS.heading, color: COLORS.text.primary, marginTop: SPACING.lg },
+  loginSubtitle: { fontSize: 14, fontFamily: FONTS.body, color: COLORS.text.secondary, textAlign: 'center', marginTop: SPACING.sm },
+  loginBtn: { backgroundColor: COLORS.brand.primary, borderRadius: RADIUS.full, paddingVertical: 14, paddingHorizontal: 48, marginTop: SPACING.lg },
+  loginBtnText: { color: COLORS.text.inverse, fontSize: 16, fontWeight: '700' },
+  registerLink: { fontSize: 14, fontFamily: FONTS.bodySemiBold, color: COLORS.brand.secondary, marginTop: SPACING.md },
 });

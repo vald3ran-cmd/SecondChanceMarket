@@ -9,8 +9,10 @@ type User = {
   latitude: number;
   longitude: number;
   neighborhood: string;
-  regione: string;
-  provincia: string;
+  paese?: string;
+  citta?: string;
+  regione?: string;
+  provincia?: string;
   role?: string;
   avatar?: string;
   email_verified?: boolean;
@@ -22,10 +24,22 @@ type AuthContextType = {
   user: User | null;
   token: string | null;
   loading: boolean;
+  isGuest: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string, regione?: string, provincia?: string, acceptedPrivacy?: boolean, acceptedRules?: boolean) => Promise<void>;
+  register: (data: {
+    name: string;
+    email: string;
+    password: string;
+    paese?: string;
+    citta?: string;
+    latitude?: number;
+    longitude?: number;
+    acceptedPrivacy: boolean;
+    acceptedRules: boolean;
+  }) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  setGuestMode: (value: boolean) => void;
 };
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
@@ -34,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isGuest, setIsGuest] = useState(false);
 
   useEffect(() => {
     loadSession();
@@ -42,10 +57,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function loadSession() {
     try {
       const storedToken = await AsyncStorage.getItem('token');
+      const guestMode = await AsyncStorage.getItem('guestMode');
+      
+      if (guestMode === 'true') {
+        setIsGuest(true);
+      }
+      
       if (storedToken) {
         setToken(storedToken);
         const me = await api.getMe();
         setUser(me);
+        setIsGuest(false);
       }
     } catch {
       await AsyncStorage.removeItem('token');
@@ -57,37 +79,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function login(email: string, password: string) {
     const res = await api.login({ email, password });
     await AsyncStorage.setItem('token', res.token);
+    await AsyncStorage.removeItem('guestMode');
     setToken(res.token);
     setUser(res.user);
+    setIsGuest(false);
   }
 
-  async function register(name: string, email: string, password: string, regione?: string, provincia?: string, acceptedPrivacy?: boolean, acceptedRules?: boolean) {
+  async function register(data: {
+    name: string;
+    email: string;
+    password: string;
+    paese?: string;
+    citta?: string;
+    latitude?: number;
+    longitude?: number;
+    acceptedPrivacy: boolean;
+    acceptedRules: boolean;
+  }) {
     const res = await api.register({
-      name, email, password,
-      regione: regione || '', provincia: provincia || '',
-      accepted_privacy: acceptedPrivacy || false,
-      accepted_rules: acceptedRules || false,
+      name: data.name,
+      email: data.email,
+      password: data.password,
+      paese: data.paese || '',
+      citta: data.citta || '',
+      latitude: data.latitude,
+      longitude: data.longitude,
+      accepted_privacy: data.acceptedPrivacy,
+      accepted_rules: data.acceptedRules,
     });
     await AsyncStorage.setItem('token', res.token);
+    await AsyncStorage.removeItem('guestMode');
     setToken(res.token);
     setUser(res.user);
+    setIsGuest(false);
   }
 
   async function logout() {
     await AsyncStorage.removeItem('token');
+    await AsyncStorage.removeItem('guestMode');
     setToken(null);
     setUser(null);
-  }
-
-  async function refreshUser() {
+    setIsGuest(false);
+  }async function refreshUser() {
     try {
       const me = await api.getMe();
       setUser(me);
     } catch {}
   }
 
+  async function setGuestMode(value: boolean) {
+    setIsGuest(value);
+    if (value) {
+      await AsyncStorage.setItem('guestMode', 'true');
+    } else {
+      await AsyncStorage.removeItem('guestMode');
+    }
+  }
+
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, token, loading, isGuest, login, register, logout, refreshUser, setGuestMode }}>
       {children}
     </AuthContext.Provider>
   );
