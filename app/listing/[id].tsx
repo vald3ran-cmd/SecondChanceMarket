@@ -6,7 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  ArrowLeft, MapPin, Tag, Shield, ShoppingCart, Heart, Share2, Clock, CreditCard
+  ArrowLeft, MapPin, Tag, Shield, ShoppingCart, Heart, Share2, Clock, CreditCard, Edit3
 } from 'lucide-react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { Watermark } from '../../src/components/Watermark';
@@ -143,6 +143,15 @@ export default function ListingDetailScreen() {
           <TouchableOpacity testID="listing-back-btn" style={styles.backBtn} onPress={() => router.back()}>
             <ArrowLeft size={22} color={COLORS.text.primary} strokeWidth={1.5} />
           </TouchableOpacity>
+          {isOwner && !isSold && (
+            <TouchableOpacity 
+              testID="listing-edit-btn" 
+              style={styles.editBtn} 
+              onPress={() => router.push(`/listing/edit?id=${listing.id}`)}
+            >
+              <Edit3 size={20} color={COLORS.text.primary} strokeWidth={1.5} />
+            </TouchableOpacity>
+          )}
           {isSold && (
             <View style={styles.soldBanner}>
               <Text style={styles.soldText}>VENDUTO</Text>
@@ -326,6 +335,12 @@ const styles = StyleSheet.create({
   imageInitial: { fontSize: 80, fontWeight: '700', color: COLORS.brand.primaryLight + '40' },
   backBtn: {
     position: 'absolute', top: SPACING.md, left: SPACING.md,
+    width: 44, height: 44, borderRadius: 22,
+    backgroundColor: COLORS.bg.modal, justifyContent: 'center', alignItems: 'center',
+    ...SHADOW.soft,
+  },
+  editBtn: {
+    position: 'absolute', top: SPACING.md, right: SPACING.md,
     width: 44, height: 44, borderRadius: 22,
     backgroundColor: COLORS.bg.modal, justifyContent: 'center', alignItems: 'center',
     ...SHADOW.soft,

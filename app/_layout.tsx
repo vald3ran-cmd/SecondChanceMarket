@@ -27,6 +27,7 @@ export default function RootLayout() {
             <Stack.Screen name="rules" />
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="listing/[id]" />
+            <Stack.Screen name="listing/edit" />
             <Stack.Screen name="listing/my-listings" />
             <Stack.Screen name="admin" />
             <Stack.Screen name="payment-success" />

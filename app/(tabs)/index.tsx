@@ -86,6 +86,8 @@ export default function HomeScreen() {
 
   function renderListingCard({ item }: { item: Listing }) {
     const initial = item.title.charAt(0).toUpperCase();
+    const hasImage = item.images && item.images.length > 0 && item.images[0];
+    
     return (
       <TouchableOpacity
         testID={`listing-card-${item.id}`}
@@ -94,9 +96,17 @@ export default function HomeScreen() {
         activeOpacity={0.8}
       >
         <View style={styles.cardImage}>
-          <View style={styles.cardImagePlaceholder}>
-            <Text style={styles.cardInitial}>{initial}</Text>
-          </View>
+          {hasImage ? (
+            <Image 
+              source={{ uri: item.images[0] }} 
+              style={styles.cardImageFull}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={styles.cardImagePlaceholder}>
+              <Text style={styles.cardInitial}>{initial}</Text>
+            </View>
+          )}
           <View style={styles.conditionBadge}>
             <Text style={styles.conditionText}>{item.condition}</Text>
           </View>
@@ -268,6 +278,10 @@ const styles = StyleSheet.create({
   cardImagePlaceholder: {
     flex: 1, justifyContent: 'center', alignItems: 'center',
     backgroundColor: COLORS.bg.tertiary,
+  },
+  cardImageFull: { 
+    width: '100%', 
+    height: '100%',
   },
   cardInitial: { fontSize: 36, fontFamily: FONTS.heading, color: COLORS.brand.primaryLight },
   conditionBadge: {
