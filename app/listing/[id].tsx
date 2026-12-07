@@ -55,12 +55,10 @@ export default function ListingDetailScreen() {
 
   async function handlePurchase() {
     if (!listing) return;
-    const commission = (listing.price * 0.05).toFixed(2);
-    const total = (listing.price * 1.05).toFixed(2);
 
     Alert.alert(
       'Conferma Acquisto',
-      `${listing.title}\n\nPrezzo: ${listing.price.toFixed(2)} €\nCommissione (5%): ${commission} €\nTotale: ${total} €\n\nVerrai reindirizzato al pagamento sicuro Stripe.`,
+      `${listing.title}\n\nTotale: ${listing.price.toFixed(2)} €\nNessuna commissione per chi compra.\n\nVerrai reindirizzato al pagamento sicuro Stripe.`,
       [
         { text: 'Annulla', style: 'cancel' },
         { text: 'Paga con Stripe', onPress: async () => {
@@ -128,7 +126,7 @@ export default function ListingDetailScreen() {
   if (!listing) return null;
 
   const isOwner = listing.seller_id === user?.id;
-  const isSold = listing.status === 'sold';
+  const isSold = listing.status === 'sold' || listing.status === 'reserved';
   const initial = listing.title.charAt(0).toUpperCase();
   const timeAgo = getTimeAgo(listing.created_at);
 
@@ -154,7 +152,7 @@ export default function ListingDetailScreen() {
           )}
           {isSold && (
             <View style={styles.soldBanner}>
-              <Text style={styles.soldText}>VENDUTO</Text>
+              <Text style={styles.soldText}>{listing.status === 'reserved' ? 'IN ACQUISTO' : 'VENDUTO'}</Text>
             </View>
           )}
         </View>
@@ -204,9 +202,17 @@ export default function ListingDetailScreen() {
 
           {!isOwner && !isSold && (
             <View style={styles.commissionInfo}>
-              <Text style={styles.commissionLabel}>Commissione piattaforma: 5%</Text>
+              <Text style={styles.commissionLabel}>Nessuna commissione per chi compra</Text>
               <Text style={styles.commissionTotal}>
-                Totale: {(listing.price * 1.05).toFixed(2)} €
+                Totale: {listing.price.toFixed(2)} €
+              </Text>
+            </View>
+          )}
+          {isOwner && !isSold && (
+            <View style={styles.commissionInfo}>
+              <Text style={styles.commissionLabel}>Commissione SCM 5%, solo a vendita conclusa</Text>
+              <Text style={styles.commissionTotal}>
+                Riceverai: {(listing.price - Math.round(listing.price * 5) / 100).toFixed(2)} €
               </Text>
             </View>
           )}
@@ -217,7 +223,7 @@ export default function ListingDetailScreen() {
         <View style={styles.bottomBar}>
           <View style={styles.bottomPrice}>
             <Text style={styles.bottomPriceLabel}>Totale</Text>
-            <Text style={styles.bottomPriceValue}>{(listing.price * 1.05).toFixed(2)} €</Text>
+            <Text style={styles.bottomPriceValue}>{listing.price.toFixed(2)} €</Text>
           </View>
           <TouchableOpacity
             testID="purchase-btn"
@@ -240,7 +246,11 @@ export default function ListingDetailScreen() {
 
       {isSold && (
         <View style={styles.bottomBarSold}>
-          <Text style={styles.soldBarText}>Questo articolo è stato venduto</Text>
+          <Text style={styles.soldBarText}>
+            {listing.status === 'reserved'
+              ? 'Qualcuno sta acquistando questo articolo. Riprova tra poco.'
+              : 'Questo articolo è stato venduto'}
+          </Text>
         </View>
       )}
     </SafeAreaView>
@@ -297,7 +307,7 @@ function MyListingsView() {
                 </View>
                 <View style={[styles.statusBadge, item.status === 'sold' && styles.statusSold]}>
                   <Text style={[styles.statusText, item.status === 'sold' && styles.statusTextSold]}>
-                    {item.status === 'active' ? 'Attivo' : 'Venduto'}
+                    {item.status === 'active' ? 'Attivo' : item.status === 'reserved' ? 'In acquisto' : 'Venduto'}
                   </Text>
                 </View>
               </TouchableOpacity>

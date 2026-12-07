@@ -64,6 +64,12 @@ export const api = {
   getUser: (id: string) => request(`/users/${id}`),
   deleteAccount: () => request('/users/me', { method: 'DELETE' }),
   getUserRatings: (userId: string) => request(`/users/${userId}/ratings`),
+  getEarnings: () => request('/users/me/earnings'),
+
+  // Stripe Connect (seller payouts)
+  connectOnboard: () => request('/stripe/connect/onboard', { method: 'POST' }),
+  connectStatus: () => request('/stripe/connect/status'),
+  connectDashboard: () => request('/stripe/connect/dashboard', { method: 'POST' }),
 
   // Macro Areas (kept for backwards compatibility)
   getMacroAreas: () => request('/macro-areas'),

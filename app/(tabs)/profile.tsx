@@ -5,7 +5,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
-  MapPin, LogOut, Package, ShoppingBag, Clock, ChevronRight, Users, Shield, BookOpen, Camera, Navigation, Globe, Building2, Languages, X, Check
+  MapPin, LogOut, Package, ShoppingBag, Clock, ChevronRight, Users, Shield, BookOpen, Camera, Navigation, Globe, Building2, Languages, X, Check, Wallet
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -40,6 +40,20 @@ export default function ProfileScreen() {
   const [latitude, setLatitude] = useState<number | null>(user?.latitude || null);
   const [longitude, setLongitude] = useState<number | null>(user?.longitude || null);
 
+  useEffect(() => {
+    if (user) loadStats();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (user) {
+      setPaese(user.paese || user.regione || '');
+      setCitta(user.citta || user.provincia || '');
+      setLatitude(user.latitude || null);
+      setLongitude(user.longitude || null);
+    }
+  }, [user]);
+
   // Require login to access profile
   if (!user) {
     return (
@@ -59,19 +73,6 @@ export default function ProfileScreen() {
       </SafeAreaView>
     );
   }
-
-  useEffect(() => {
-    loadStats();
-  }, []);
-
-  useEffect(() => {
-    if (user) {
-      setPaese(user.paese || user.regione || '');
-      setCitta(user.citta || user.provincia || '');
-      setLatitude(user.latitude || null);
-      setLongitude(user.longitude || null);
-    }
-  }, [user]);
 
   async function loadStats() {
     try {
@@ -277,7 +278,23 @@ export default function ProfileScreen() {
             <ChevronRight size={18} color={COLORS.text.muted} strokeWidth={1.5} />
           </TouchableOpacity>
 
-          <TouchableOpacity testID="my-purchases-btn" style={styles.menuItem}>
+          <TouchableOpacity
+            testID="earnings-btn"
+            style={styles.menuItem}
+            onPress={() => router.push('/earnings')}
+          >
+            <View style={styles.menuIcon}>
+              <Wallet size={20} color={COLORS.brand.primary} strokeWidth={1.5} />
+            </View>
+            <Text style={styles.menuText}>Incassi e pagamenti</Text>
+            <ChevronRight size={18} color={COLORS.text.muted} strokeWidth={1.5} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            testID="my-purchases-btn"
+            style={styles.menuItem}
+            onPress={() => router.push('/(tabs)/chats')}
+          >
             <View style={styles.menuIcon}>
               <ShoppingBag size={20} color={COLORS.brand.secondary} strokeWidth={1.5} />
             </View>
