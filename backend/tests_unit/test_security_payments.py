@@ -348,3 +348,66 @@ def test_delete_account_anonymises_and_keeps_other_party_chat(env):
     assert c.get("/api/transactions", headers=seller).json()[0]["buyer_name"] == "Utente eliminato"
     assert c.get("/api/auth/me", headers=buyer).status_code == 401
 
+
+
+def test_buyer_pays_only_price_and_commission_from_seller(env):
+    c, fake = env
+    seller, seller_id = register(c, "Seller", "seller@example.com")
+    buyer, _ = register(c, "Buyer", "b@example.com")
+    lid = make_listing(c, seller, price=100)
+    sid = checkout(c, buyer, lid).json()["session_id"]
+    kw = fake.sessions[sid].kwargs
+    assert kw["line_items"][0]["price_data"]["unit_amount"] == 10000
+    # Seller without Stripe account: money stays with SCM, payout marked to pay by hand
+    assert "transfer_data" not in kw["payment_intent_data"]
+    fake.sessions[sid].payment_status = "paid"
+    c.get(f"/api/checkout/status/{sid}", headers=buyer)
+    e = c.get("/api/users/me/earnings", headers=seller).json()
+    assert e["total_sales"] == 100 and e["total_commission"] == 5 and e["total_net"] == 95 and e["to_pay"] == 95
+
+
+def test_checkout_uses_connect_when_seller_ready(env, monkeypatch):
+    c, fake = env
+    seller, seller_id = register(c, "Seller", "seller@example.com")
+    buyer, _ = register(c, "Buyer", "b@example.com")
+
+    created = {}
+    monkeypatch.setattr(server.stripe.Account, "create",
+                        staticmethod(lambda **k: created.update(k) or types.SimpleNamespace(id="acct_123")))
+    monkeypatch.setattr(server.stripe.AccountLink, "create",
+                        staticmethod(lambda **k: types.SimpleNamespace(url="https://connect.stripe.test/onb")))
+    monkeypatch.setattr(server.stripe.Account, "retrieve", staticmethod(lambda a: types.SimpleNamespace(
+        id=a, charges_enabled=True, payouts_enabled=True, details_submitted=True)))
+
+    r = c.post("/api/stripe/connect/onboard", headers=seller)
+    assert r.status_code == 200 and r.json()["account_id"] == "acct_123" and created["country"] == "IT"
+    # Second onboarding reuses the same account
+    created.clear()
+    c.post("/api/stripe/connect/onboard", headers=seller)
+    assert created == {}
+    st = c.get("/api/stripe/connect/status", headers=seller).json()
+    assert st["ready"] is True and st["commission_rate"] == 0.05
+    assert c.get("/api/auth/me", headers=seller).json()["payouts_ready"] is True
+
+    lid = make_listing(c, seller, price=19.99)
+    sid = checkout(c, buyer, lid).json()["session_id"]
+    pid = fake.sessions[sid].kwargs["payment_intent_data"]
+    assert pid["transfer_data"] == {"destination": "acct_123"}
+    assert pid["application_fee_amount"] == 100  # 5% of 1999 cents, rounded
+    fake.sessions[sid].payment_status = "paid"
+    c.get(f"/api/checkout/status/{sid}", headers=buyer)
+    e = c.get("/api/users/me/earnings", headers=seller).json()
+    assert e["to_pay"] == 0 and e["sales"][0]["seller_net"] == 18.99
+
+
+def test_admin_payouts_require_admin(env):
+    c, _ = env
+    user, _ = register(c, "User", "u@example.com")
+    assert c.get("/api/admin/payouts", headers=user).status_code == 403
+    assert c.put("/api/admin/payouts/x/paid", headers=user).status_code == 403
+
+
+def test_connect_return_pages(env):
+    c, _ = env
+    assert c.get("/connect-return").status_code == 200
+    assert c.get("/connect-refresh").status_code == 200

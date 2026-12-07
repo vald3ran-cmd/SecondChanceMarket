@@ -675,7 +675,8 @@ async def get_me(user=Depends(get_current_user)):
         "email_verified": user.get("email_verified", False),
         "rating_avg": user.get("rating_avg", 0),
         "rating_count": user.get("rating_count", 0),
-        "created_at": user.get("created_at", "")
+        "created_at": user.get("created_at", ""),
+        "payouts_ready": bool(user.get("stripe_account_id") and user.get("stripe_charges_enabled")),
     }
 
 # --- User Routes ---
@@ -1030,8 +1031,22 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
     if reserved.modified_count != 1:
         raise HTTPException(status_code=409, detail="Qualcuno sta già acquistando questo articolo. Riprova tra poco.")
 
-    commission = round(listing["price"] * COMMISSION_RATE, 2)
-    total = round(listing["price"] + commission, 2)
+    # Commission model: the buyer pays only the price; SCM keeps COMMISSION_RATE
+    # from the seller's amount, Stripe fees included (paid by SCM out of the commission).
+    price_cents = int(round(listing["price"] * 100))
+    fee_cents = int(round(price_cents * COMMISSION_RATE))
+    commission = fee_cents / 100
+    total = price_cents / 100
+    seller_net = (price_cents - fee_cents) / 100
+
+    seller = await db.users.find_one({"id": listing["seller_id"]}, {"_id": 0, "stripe_account_id": 1,
+                                                                     "stripe_charges_enabled": 1})
+    connect_account = seller.get("stripe_account_id") if seller and seller.get("stripe_charges_enabled") else None
+    payment_intent_data = {"metadata": {"tx_id": tx_id, "listing_id": data.listing_id}}
+    if connect_account:
+        # Destination charge: the seller receives price - commission directly on their Stripe account.
+        payment_intent_data["application_fee_amount"] = fee_cents
+        payment_intent_data["transfer_data"] = {"destination": connect_account}
 
     success_url = f"{PUBLIC_BASE_URL}/payment-success?session_id={{CHECKOUT_SESSION_ID}}"
     cancel_url = f"{PUBLIC_BASE_URL}/payment-cancel"
@@ -1042,6 +1057,7 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         "buyer_id": user["id"],
         "seller_id": listing["seller_id"],
         "commission": str(commission),
+        "payout_mode": "stripe_connect" if connect_account else "manual",
     }
 
     try:
@@ -1054,11 +1070,12 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
                         'name': listing["title"],
                         'description': 'Acquisto su Second Chance Market',
                     },
-                    'unit_amount': int(round(total * 100)),  # Stripe uses cents
+                    'unit_amount': price_cents,  # Stripe uses cents
                 },
                 'quantity': 1,
             }],
             mode='payment',
+            payment_intent_data=payment_intent_data,
             success_url=success_url,
             cancel_url=cancel_url,
             metadata=metadata,
@@ -1090,6 +1107,9 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         "price": listing["price"],
         "commission": commission,
         "total": total,
+        "seller_net": seller_net,
+        "payout_mode": "stripe_connect" if connect_account else "manual",
+        "seller_stripe_account": connect_account,
         "currency": "eur",
         "payment_status": "initiated",
         "status": "pending",
@@ -1164,6 +1184,9 @@ async def _complete_purchase(payment_tx: dict):
         "price": payment_tx["price"],
         "commission": payment_tx["commission"],
         "total": payment_tx["total"],
+        "seller_net": payment_tx.get("seller_net", round(payment_tx["price"] - payment_tx["commission"], 2)),
+        "payout_mode": payment_tx.get("payout_mode", "manual"),
+        "payout_status": "transferred" if payment_tx.get("payout_mode") == "stripe_connect" else "to_pay",
         "status": "completed",
         "created_at": datetime.now(timezone.utc).isoformat()
     }
@@ -1213,6 +1236,14 @@ async def stripe_webhook(request: Request):
 
     event_type = event["type"]
     session = event["data"]["object"]
+    if event_type == "account.updated":
+        acct = session
+        await db.users.update_one({"stripe_account_id": acct["id"]}, {"$set": {
+            "stripe_charges_enabled": bool(acct.get("charges_enabled")),
+            "stripe_payouts_enabled": bool(acct.get("payouts_enabled")),
+            "stripe_details_submitted": bool(acct.get("details_submitted")),
+        }})
+        return {"status": "ok"}
     if event_type not in ("checkout.session.completed", "checkout.session.async_payment_succeeded",
                           "checkout.session.expired"):
         return {"status": "ignored"}
@@ -1234,6 +1265,135 @@ async def stripe_webhook(request: Request):
     if valuation_id and event_type != "checkout.session.expired" and session.get("payment_status") == "paid":
         await _activate_valuation(valuation_id, session_id)
     return {"status": "ok"}
+
+# --- Stripe Connect (seller payouts) ---
+async def _refresh_connect_status(user_id: str, account_id: str) -> dict:
+    stripe.api_key = STRIPE_API_KEY
+    account = stripe.Account.retrieve(account_id)
+    status = {
+        "stripe_charges_enabled": bool(account.charges_enabled),
+        "stripe_payouts_enabled": bool(account.payouts_enabled),
+        "stripe_details_submitted": bool(account.details_submitted),
+    }
+    await db.users.update_one({"id": user_id}, {"$set": status})
+    return status
+
+
+def _connect_status_response(user: dict, status: Optional[dict] = None) -> dict:
+    status = status or {}
+    has_account = bool(user.get("stripe_account_id"))
+    charges = status.get("stripe_charges_enabled", user.get("stripe_charges_enabled", False))
+    return {
+        "has_account": has_account,
+        "charges_enabled": charges,
+        "payouts_enabled": status.get("stripe_payouts_enabled", user.get("stripe_payouts_enabled", False)),
+        "details_submitted": status.get("stripe_details_submitted", user.get("stripe_details_submitted", False)),
+        "ready": has_account and charges,
+        "commission_rate": COMMISSION_RATE,
+    }
+
+
+@api_router.post("/stripe/connect/onboard")
+async def stripe_connect_onboard(user=Depends(get_current_user)):
+    """Create (once) the seller's Stripe Express account and return the onboarding link."""
+    stripe.api_key = STRIPE_API_KEY
+    account_id = user.get("stripe_account_id")
+    try:
+        if not account_id:
+            account = stripe.Account.create(
+                type="express",
+                country="IT",
+                email=user["email"],
+                capabilities={"card_payments": {"requested": True}, "transfers": {"requested": True}},
+                business_type="individual",
+                business_profile={"product_description": "Vendita di oggetti usati su Second Chance Market"},
+                metadata={"user_id": user["id"]},
+            )
+            account_id = account.id
+            await db.users.update_one({"id": user["id"]}, {"$set": {"stripe_account_id": account_id}})
+        link = stripe.AccountLink.create(
+            account=account_id,
+            refresh_url=f"{PUBLIC_BASE_URL}/connect-refresh",
+            return_url=f"{PUBLIC_BASE_URL}/connect-return",
+            type="account_onboarding",
+        )
+    except Exception as e:
+        logger.error(f"Stripe Connect onboarding failed: {e}")
+        raise HTTPException(status_code=502, detail="Impossibile avviare la configurazione dei pagamenti, riprova")
+    return {"url": link.url, "account_id": account_id}
+
+
+@api_router.get("/stripe/connect/status")
+async def stripe_connect_status(user=Depends(get_current_user)):
+    if not user.get("stripe_account_id"):
+        return _connect_status_response(user)
+    try:
+        status = await _refresh_connect_status(user["id"], user["stripe_account_id"])
+    except Exception as e:
+        logger.error(f"Stripe Connect status failed: {e}")
+        status = None
+    return _connect_status_response(user, status)
+
+
+@api_router.post("/stripe/connect/dashboard")
+async def stripe_connect_dashboard(user=Depends(get_current_user)):
+    """One-time link to the seller's Stripe Express dashboard (payouts, IBAN)."""
+    if not user.get("stripe_account_id"):
+        raise HTTPException(status_code=400, detail="Configura prima i pagamenti")
+    stripe.api_key = STRIPE_API_KEY
+    try:
+        link = stripe.Account.create_login_link(user["stripe_account_id"])
+    except Exception as e:
+        logger.error(f"Stripe login link failed: {e}")
+        raise HTTPException(status_code=502, detail="Impossibile aprire la dashboard pagamenti")
+    return {"url": link.url}
+
+
+@api_router.get("/users/me/earnings")
+async def my_earnings(user=Depends(get_current_user)):
+    """What the seller earned: price, SCM commission and net amount for each sale."""
+    sales = await db.transactions.find({"seller_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    items = []
+    for t in sales:
+        commission = t.get("commission", 0)
+        net = t.get("seller_net", round(t.get("price", 0) - commission, 2))
+        items.append({
+            "transaction_id": t["id"], "listing_title": t.get("listing_title", ""),
+            "price": t.get("price", 0), "commission": commission, "seller_net": net,
+            "payout_mode": t.get("payout_mode", "manual"), "payout_status": t.get("payout_status", "to_pay"),
+            "created_at": t.get("created_at", ""),
+        })
+    return {
+        "commission_rate": COMMISSION_RATE,
+        "total_sales": round(sum(i["price"] for i in items), 2),
+        "total_commission": round(sum(i["commission"] for i in items), 2),
+        "total_net": round(sum(i["seller_net"] for i in items), 2),
+        "to_pay": round(sum(i["seller_net"] for i in items if i["payout_status"] == "to_pay"), 2),
+        "sales": items,
+    }
+
+
+@api_router.get("/admin/payouts")
+async def admin_payouts(user=Depends(get_current_user)):
+    """Sales paid before the seller set up Stripe: SCM must pay these sellers by hand."""
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Accesso non autorizzato")
+    return await db.transactions.find({"payout_status": "to_pay"}, {"_id": 0}).sort("created_at", 1).to_list(500)
+
+
+@api_router.put("/admin/payouts/{transaction_id}/paid")
+async def admin_mark_payout_paid(transaction_id: str, user=Depends(get_current_user)):
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Accesso non autorizzato")
+    result = await db.transactions.update_one(
+        {"id": transaction_id, "payout_status": "to_pay"},
+        {"$set": {"payout_status": "paid_manually", "payout_paid_at": datetime.now(timezone.utc).isoformat(),
+                  "payout_paid_by": user["id"]}},
+    )
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Pagamento non trovato o già segnato")
+    return {"message": "Pagamento al venditore segnato come eseguito"}
+
 
 # --- Transaction Routes ---
 @api_router.get("/transactions")
@@ -1766,6 +1926,20 @@ async def valuation_cancel_page():
     return _return_page("Pagamento annullato",
                         "Non ti è stato addebitato nulla. Chiudi questa pagina per tornare all'app.",
                         "secondchancemarket://")
+
+
+@app.get("/connect-return", response_class=HTMLResponse)
+async def connect_return_page():
+    return _return_page("Pagamenti configurati",
+                        "Grazie! Chiudi questa pagina e torna all'app: lì vedrai se Stripe ha bisogno di altri dati.",
+                        "secondchancemarket://profile")
+
+
+@app.get("/connect-refresh", response_class=HTMLResponse)
+async def connect_refresh_page():
+    return _return_page("Link scaduto",
+                        "Il link per configurare i pagamenti è scaduto. Torna all'app e premi di nuovo \"Ricevi pagamenti\".",
+                        "secondchancemarket://profile")
 
 
 @app.get("/")
