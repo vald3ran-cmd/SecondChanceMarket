@@ -727,24 +727,45 @@ async def update_location(data: LocationUpdate, user=Depends(get_current_user)):
 
 @api_router.delete("/users/me")
 async def delete_account(user=Depends(get_current_user)):
-    """Delete user account and all associated data (GDPR compliance)"""
+    """Delete user account and personal data (GDPR).
+
+    Personal data is deleted; records the other party or accounting still needs
+    (sales, payments, chats about a sale) are kept but anonymised.
+    """
     user_id = user["id"]
-    
-    # Delete user's listings
-    await db.listings.delete_many({"seller_id": user_id})
-    
-    # Delete user's messages in chats
-    await db.chats.delete_many({"$or": [{"buyer_id": user_id}, {"seller_id": user_id}]})
-    
-    # Delete user's reports
+    gone = "Utente eliminato"
+
+    open_sale = await db.listings.find_one({"seller_id": user_id, "status": "reserved"})
+    if open_sale:
+        raise HTTPException(status_code=400, detail="Hai un pagamento in corso su un tuo annuncio. Riprova tra 30 minuti.")
+
+    await db.listings.delete_many({"seller_id": user_id, "status": {"$in": ["active", "removed"]}})
+    await db.listings.update_many({"seller_id": user_id}, {"$set": {"seller_name": gone, "seller_neighborhood": ""}})
+
+    for role in ("buyer", "seller"):
+        await db.transactions.update_many({f"{role}_id": user_id}, {"$set": {f"{role}_name": gone}})
+        await db.payment_transactions.update_many({f"{role}_id": user_id}, {"$set": {f"{role}_name": gone}})
+
+    # Chats stay for the other party, with this user's name and messages removed
+    async for chat in db.chats.find({"$or": [{"buyer_id": user_id}, {"seller_id": user_id}]}):
+        messages = chat.get("messages", [])
+        for m in messages:
+            if m.get("sender_id") == user_id:
+                m["sender_name"] = gone
+                m["text"] = "Messaggio eliminato"
+        update = {"messages": messages}
+        if chat.get("buyer_id") == user_id:
+            update["buyer_name"] = gone
+        if chat.get("seller_id") == user_id:
+            update["seller_name"] = gone
+        await db.chats.update_one({"id": chat["id"]}, {"$set": update})
+
     await db.reports.delete_many({"reporter_id": user_id})
-    
-    # Delete user's ratings
-    await db.ratings.delete_many({"$or": [{"rater_id": user_id}, {"rated_id": user_id}]})
-    
-    # Finally delete the user
+    await db.ratings.update_many({"rater_id": user_id}, {"$set": {"rater_name": gone, "comment": ""}})
+    await db.valuations.delete_many({"user_id": user_id})
+
     await db.users.delete_one({"id": user_id})
-    
+
     logger.info(f"Account deleted: {user_id}")
     return {"message": "Account eliminato con successo"}
 
@@ -868,6 +889,8 @@ async def get_listings(
         query["condition"] = condition
     if seller_id:
         query["seller_id"] = seller_id
+        # A seller's page also shows what is reserved or already sold
+        query["status"] = {"$in": ["active", "reserved", "sold"]}
 
     sort_field = [("created_at", -1)]
     if sort == "price_asc":
@@ -875,15 +898,27 @@ async def get_listings(
     elif sort == "price_desc":
         sort_field = [("price", -1)]
 
-    listings = await db.listings.find(query, {"_id": 0}).sort(sort_field).skip(skip).limit(limit).to_list(limit)
+    # Lists only need the cover photo: sending every base64 photo made the feed very slow.
+    projection = {"_id": 0, "images": {"$slice": 1}}
 
-    if latitude is not None and longitude is not None:
-        listings = [
-            l for l in listings
-            if haversine_distance(latitude, longitude, l.get("latitude", 0), l.get("longitude", 0)) <= radius_km
-        ]
+    if latitude is None or longitude is None:
+        return await db.listings.find(query, projection).sort(sort_field).skip(skip).limit(limit).to_list(limit)
 
-    return listings
+    # Distance search: filter by radius BEFORE paginating, otherwise pages come out empty
+    # and nearby listings can be skipped. A bounding box narrows the query, haversine is exact.
+    radius_km = max(0.5, min(radius_km, 500))
+    dlat = radius_km / 111.0
+    dlng = radius_km / max(1e-6, 111.0 * math.cos(math.radians(latitude)))
+    query["latitude"] = {"$gte": latitude - dlat, "$lte": latitude + dlat}
+    query["longitude"] = {"$gte": longitude - dlng, "$lte": longitude + dlng}
+    candidates = await db.listings.find(query, projection).sort(sort_field).limit(2000).to_list(2000)
+    nearby = []
+    for l in candidates:
+        d = haversine_distance(latitude, longitude, l.get("latitude", 0), l.get("longitude", 0))
+        if d <= radius_km:
+            l["distance_km"] = round(d, 1)
+            nearby.append(l)
+    return nearby[skip:skip + limit]
 
 @api_router.get("/listings/{listing_id}")
 async def get_listing(listing_id: str):

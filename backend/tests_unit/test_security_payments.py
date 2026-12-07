@@ -284,3 +284,67 @@ def test_return_pages_exist(env):
 def test_admin_panel_escapes_user_text():
     src = open(os.path.join(os.path.dirname(server.__file__), "admin_panel.html")).read()
     assert "esc(u.name" in src and "localStorage.setItem" not in src
+
+
+def _listing_at(c, headers, lat, lng, title="Lampada"):
+    r = c.post("/api/listings", headers=headers, json={
+        "title": title, "description": "x", "price": 10, "category": "Altro", "condition": "Buono",
+        "images": ["data:image/png;base64,AAA", "data:image/png;base64,BBB"],
+        "latitude": lat, "longitude": lng})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_distance_filter_before_pagination(env):
+    c, _ = env
+    seller, _ = register(c, "Seller", "seller@example.com")
+    # 5 far listings (Milano) created last, so they come first by date; 1 near listing (Roma)
+    _listing_at(c, seller, 41.90, 12.49, "Vicino")
+    for i in range(5):
+        _listing_at(c, seller, 45.46, 9.19, f"Lontano {i}")
+    r = c.get("/api/listings", params={"latitude": 41.9, "longitude": 12.5, "radius_km": 10, "limit": 2})
+    data = r.json()
+    assert [l["title"] for l in data] == ["Vicino"]
+    assert "distance_km" in data[0]
+
+
+def test_list_returns_only_cover_photo(env):
+    c, _ = env
+    seller, _ = register(c, "Seller", "seller@example.com")
+    lid = _listing_at(c, seller, 41.9, 12.5)
+    assert len(c.get("/api/listings").json()[0]["images"]) == 1
+    assert len(c.get(f"/api/listings/{lid}").json()["images"]) == 2
+
+
+def test_my_listings_include_sold(env):
+    c, fake = env
+    seller, sid_user = register(c, "Seller", "seller@example.com")
+    buyer, _ = register(c, "Buyer", "b@example.com")
+    lid = make_listing(c, seller)
+    sid = checkout(c, buyer, lid).json()["session_id"]
+    fake.sessions[sid].payment_status = "paid"
+    c.get(f"/api/checkout/status/{sid}", headers=buyer)
+    mine = c.get("/api/listings", params={"seller_id": sid_user}).json()
+    assert [l["status"] for l in mine] == ["sold"]
+    assert c.get("/api/listings").json() == []
+
+
+def test_delete_account_anonymises_and_keeps_other_party_chat(env):
+    c, fake = env
+    seller, _ = register(c, "Seller", "seller@example.com")
+    buyer, _ = register(c, "Buyer", "b@example.com")
+    lid = make_listing(c, seller)
+    sid = checkout(c, buyer, lid).json()["session_id"]
+    fake.sessions[sid].payment_status = "paid"
+    c.get(f"/api/checkout/status/{sid}", headers=buyer)
+    chat_id = c.get("/api/chats", headers=seller).json()[0]["id"]
+    c.post(f"/api/chats/{chat_id}/messages", headers=buyer, json={"text": "Il mio numero e' 333"})
+
+    assert c.delete("/api/users/me", headers=buyer).status_code == 200
+    chats = c.get("/api/chats", headers=seller).json()
+    assert len(chats) == 1 and chats[0]["buyer_name"] == "Utente eliminato"
+    full = c.get(f"/api/chats/{chat_id}", headers=seller).json()
+    assert all("333" not in m["text"] for m in full["messages"])
+    assert c.get("/api/transactions", headers=seller).json()[0]["buyer_name"] == "Utente eliminato"
+    assert c.get("/api/auth/me", headers=buyer).status_code == 401
+
