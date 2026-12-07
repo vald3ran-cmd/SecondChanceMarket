@@ -15,21 +15,45 @@ from datetime import datetime, timezone, timedelta
 from jose import jwt, JWTError
 from passlib.context import CryptContext
 import math
+import re
+import html
+import time
+import json
+from collections import defaultdict, deque
 import resend
+from pymongo.errors import DuplicateKeyError
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ.get('DB_NAME', 'second_chance_market')]
 
-JWT_SECRET = os.environ.get('JWT_SECRET', 'scm-secret-key-2024-very-secure')
+JWT_SECRET = os.environ.get('JWT_SECRET')
+if not JWT_SECRET:
+    # Never fall back to a secret written in the code: anyone could forge tokens.
+    # A random secret keeps the API safe, but logs users out on every restart.
+    JWT_SECRET = secrets.token_urlsafe(48)
+    logger.error("JWT_SECRET non impostato: uso un segreto casuale. Impostalo nelle variabili d'ambiente.")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = 72
 
 STRIPE_API_KEY = os.environ.get('STRIPE_API_KEY')
+STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', '')
 RESEND_API_KEY = os.environ.get('RESEND_API_KEY')
+
+# Public URL of this API, used for Stripe return pages (never taken from the client).
+PUBLIC_BASE_URL = os.environ.get(
+    'PUBLIC_BASE_URL', 'https://secondchancemarket-api-6o7y.onrender.com'
+).rstrip('/')
+
+# How long a listing stays reserved for a buyer during checkout.
+# Stripe requires a Checkout Session to last at least 30 minutes.
+CHECKOUT_RESERVATION_MINUTES = 31
 
 # Setup Resend
 resend.api_key = RESEND_API_KEY
@@ -40,8 +64,36 @@ security = HTTPBearer()
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+
+EMAIL_RE = re.compile(r"^[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+$")
+
+
+def esc(value) -> str:
+    """Escape user-provided text before putting it in HTML (emails, pages)."""
+    return html.escape(str(value or ""), quote=True)
+
+
+# --- Simple in-memory rate limiter (single Render instance) ---
+_rate_buckets: Dict[str, deque] = defaultdict(deque)
+
+
+def rate_limit(name: str, max_calls: int, per_seconds: int):
+    async def _limit(request: Request):
+        # Render sits behind Cloudflare: prefer the headers it sets, then the first X-Forwarded-For entry.
+        forwarded = request.headers.get("x-forwarded-for", "")
+        ip = (request.headers.get("cf-connecting-ip")
+              or request.headers.get("true-client-ip")
+              or (forwarded.split(",")[0].strip() if forwarded else "")
+              or (request.client.host if request.client else "unknown"))
+        key = f"{name}:{ip}"
+        now = time.monotonic()
+        bucket = _rate_buckets[key]
+        while bucket and now - bucket[0] > per_seconds:
+            bucket.popleft()
+        if len(bucket) >= max_calls:
+            raise HTTPException(status_code=429, detail="Troppi tentativi. Riprova tra qualche minuto.")
+        bucket.append(now)
+    return _limit
 
 # --- Stripe Setup ---
 import stripe
@@ -310,7 +362,7 @@ def send_verification_email(to: str, name: str, token: str):
     html = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <h2 style="color: #2D5A3D;">Benvenuto su Second Chance Market!</h2>
-        <p>Ciao <strong>{name}</strong>,</p>
+        <p>Ciao <strong>{esc(name)}</strong>,</p>
         <p>Grazie per esserti registrato! Per completare la registrazione, conferma il tuo indirizzo email cliccando il pulsante qui sotto:</p>
         <div style="text-align: center; margin: 30px 0;">
             <a href="{verification_url}" style="background-color: #2D5A3D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 25px; font-weight: bold;">
@@ -335,7 +387,7 @@ def send_password_reset_email(to: str, name: str, token: str):
     html = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <h2 style="color: #2D5A3D;">Recupero Password</h2>
-        <p>Ciao <strong>{name}</strong>,</p>
+        <p>Ciao <strong>{esc(name)}</strong>,</p>
         <p>Hai richiesto di reimpostare la tua password. Clicca il pulsante qui sotto per crearne una nuova:</p>
         <div style="text-align: center; margin: 30px 0;">
             <a href="{reset_url}" style="background-color: #2D5A3D; color: white; padding: 12px 30px; text-decoration: none; border-radius: 25px; font-weight: bold;">
@@ -360,8 +412,8 @@ def send_transaction_complete_email(to: str, buyer_name: str, seller_name: str, 
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <h2 style="color: #2D5A3D;">Transazione Completata!</h2>
         <p>Ciao,</p>
-        <p>La transazione per <strong>"{listing_title}"</strong> è stata completata con successo!</p>
-        <p>Hai {role} questo articolo {"da" if is_buyer else "a"} <strong>{other_party}</strong>.</p>
+        <p>La transazione per <strong>"{esc(listing_title)}"</strong> è stata completata con successo!</p>
+        <p>Hai {role} questo articolo {"da" if is_buyer else "a"} <strong>{esc(other_party)}</strong>.</p>
         <p>Ora puoi comunicare con {"il venditore" if is_buyer else "l'acquirente"} tramite la chat nell'app per organizzare la consegna.</p>
         <div style="background-color: #f5f5f5; padding: 15px; border-radius: 10px; margin: 20px 0;">
             <p style="margin: 0; color: #666;">Non dimenticare di lasciare una valutazione dopo aver completato lo scambio!</p>
@@ -416,10 +468,18 @@ async def get_macro_areas():
     return MACRO_AREAS
 
 # --- Auth Routes ---
-@api_router.post("/auth/register")
+@api_router.post("/auth/register", dependencies=[Depends(rate_limit("register", 10, 3600))])
 async def register(data: UserRegister):
     if not data.accepted_privacy or not data.accepted_rules:
         raise HTTPException(status_code=400, detail="Devi accettare Privacy Policy e Regole per registrarti")
+    data.name = data.name.strip()
+    data.email = data.email.strip()
+    if not data.name or len(data.name) > 80:
+        raise HTTPException(status_code=400, detail="Nome non valido")
+    if not EMAIL_RE.match(data.email) or len(data.email) > 254:
+        raise HTTPException(status_code=400, detail="Email non valida")
+    if len(data.password) < 6:
+        raise HTTPException(status_code=400, detail="La password deve avere almeno 6 caratteri")
     existing = await db.users.find_one({"email": data.email.lower()})
     if existing:
         raise HTTPException(status_code=400, detail="Email già registrata")
@@ -516,7 +576,7 @@ async def verify_email(token: str):
     )
     return {"message": "Email verificata con successo!"}
 
-@api_router.post("/auth/resend-verification")
+@api_router.post("/auth/resend-verification", dependencies=[Depends(rate_limit("resend", 5, 3600))])
 async def resend_verification(user=Depends(get_current_user)):
     """Resend verification email"""
     if user.get("email_verified"):
@@ -533,7 +593,7 @@ async def resend_verification(user=Depends(get_current_user)):
     send_verification_email(user["email"], user["name"], new_token)
     return {"message": "Email di verifica inviata"}
 
-@api_router.post("/auth/forgot-password")
+@api_router.post("/auth/forgot-password", dependencies=[Depends(rate_limit("forgot", 5, 3600))])
 async def forgot_password(data: PasswordResetRequest):
     """Request password reset"""
     user = await db.users.find_one({"email": data.email.lower()})
@@ -552,7 +612,7 @@ async def forgot_password(data: PasswordResetRequest):
     send_password_reset_email(user["email"], user["name"], reset_token)
     return {"message": "Se l'email esiste, riceverai un link per reimpostare la password"}
 
-@api_router.post("/auth/reset-password")
+@api_router.post("/auth/reset-password", dependencies=[Depends(rate_limit("reset", 10, 3600))])
 async def reset_password(data: PasswordResetConfirm):
     """Reset password with token"""
     user = await db.users.find_one({"password_reset_token": data.token})
@@ -576,7 +636,7 @@ async def reset_password(data: PasswordResetConfirm):
     )
     return {"message": "Password reimpostata con successo!"}
 
-@api_router.post("/auth/login")
+@api_router.post("/auth/login", dependencies=[Depends(rate_limit("login", 10, 300))])
 async def login(data: UserLogin):
     user = await db.users.find_one({"email": data.email.lower()}, {"_id": 0})
     if not user or not pwd_context.verify(data.password, user["password_hash"]):
@@ -685,7 +745,7 @@ async def delete_account(user=Depends(get_current_user)):
     # Finally delete the user
     await db.users.delete_one({"id": user_id})
     
-    logger.info(f"Account deleted: {user['email']}")
+    logger.info(f"Account deleted: {user_id}")
     return {"message": "Account eliminato con successo"}
 
 @api_router.put("/users/avatar")
@@ -723,12 +783,33 @@ async def get_user_profile(user_id: str):
     }
 
 # --- Listing Routes ---
+MAX_PRICE = 100000
+
+
+def validate_listing_fields(title: Optional[str], description: Optional[str], price: Optional[float]):
+    if title is not None and not (1 <= len(title.strip()) <= 120):
+        raise HTTPException(status_code=400, detail="Il titolo deve avere tra 1 e 120 caratteri")
+    if description is not None and len(description) > 5000:
+        raise HTTPException(status_code=400, detail="Descrizione troppo lunga")
+    if price is not None and (not math.isfinite(price) or price < 1 or price > MAX_PRICE):
+        raise HTTPException(status_code=400, detail="Il prezzo deve essere tra 1 e 100.000 €")
+
+
+async def release_expired_reservations():
+    """Put back on sale listings whose checkout reservation has expired."""
+    now = datetime.now(timezone.utc).isoformat()
+    await db.listings.update_many(
+        {"status": "reserved", "reserved_until": {"$lt": now}},
+        {"$set": {"status": "active"}, "$unset": {"reserved_by": "", "reserved_until": "", "reserved_session_id": ""}},
+    )
+
 @api_router.post("/listings")
 async def create_listing(data: ListingCreate, user=Depends(get_current_user)):
     if data.category not in CATEGORIES:
         raise HTTPException(status_code=400, detail="Categoria non valida")
     if data.condition not in CONDITIONS:
         raise HTTPException(status_code=400, detail="Condizione non valida")
+    validate_listing_fields(data.title, data.description, data.price)
     listing_id = str(uuid.uuid4())
     listing = {
         "id": listing_id,
@@ -765,13 +846,17 @@ async def get_listings(
     limit: int = 20,
     seller_id: Optional[str] = None,
 ):
+    await release_expired_reservations()
     query: dict = {"status": "active"}
+    limit = max(1, min(limit, 100))
+    skip = max(0, skip)
     if category:
         query["category"] = category
     if search:
+        pattern = re.escape(search.strip()[:100])
         query["$or"] = [
-            {"title": {"$regex": search, "$options": "i"}},
-            {"description": {"$regex": search, "$options": "i"}}
+            {"title": {"$regex": pattern, "$options": "i"}},
+            {"description": {"$regex": pattern, "$options": "i"}}
         ]
     if min_price is not None:
         query.setdefault("price", {})
@@ -802,6 +887,7 @@ async def get_listings(
 
 @api_router.get("/listings/{listing_id}")
 async def get_listing(listing_id: str):
+    await release_expired_reservations()
     listing = await db.listings.find_one({"id": listing_id}, {"_id": 0})
     if not listing:
         raise HTTPException(status_code=404, detail="Annuncio non trovato")
@@ -814,7 +900,16 @@ async def update_listing(listing_id: str, data: ListingUpdate, user=Depends(get_
         raise HTTPException(status_code=404, detail="Annuncio non trovato")
     if listing["seller_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="Non autorizzato")
+    if listing.get("status") != "active":
+        raise HTTPException(status_code=400, detail="Puoi modificare solo annunci attivi")
+    if data.category is not None and data.category not in CATEGORIES:
+        raise HTTPException(status_code=400, detail="Categoria non valida")
+    if data.condition is not None and data.condition not in CONDITIONS:
+        raise HTTPException(status_code=400, detail="Condizione non valida")
+    validate_listing_fields(data.title, data.description, data.price)
     update_data = {k: v for k, v in data.dict().items() if v is not None}
+    if "images" in update_data:
+        update_data["images"] = update_data["images"][:5]
     if update_data:
         await db.listings.update_one({"id": listing_id}, {"$set": update_data})
     updated = await db.listings.find_one({"id": listing_id}, {"_id": 0})
@@ -831,30 +926,81 @@ async def delete_listing(listing_id: str, user=Depends(get_current_user)):
     return {"message": "Annuncio eliminato"}
 
 # --- Stripe Payment Routes ---
+def _parse_dt(value: str) -> datetime:
+    dt = datetime.fromisoformat(value)
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+async def _release_reservation(listing_id: str, session_id: str):
+    await db.listings.update_one(
+        {"id": listing_id, "status": "reserved", "reserved_session_id": session_id},
+        {"$set": {"status": "active"}, "$unset": {"reserved_by": "", "reserved_until": "", "reserved_session_id": ""}},
+    )
+
+
+async def _expire_payment(payment_tx: dict):
+    await db.payment_transactions.update_one(
+        {"id": payment_tx["id"], "payment_status": {"$ne": "paid"}},
+        {"$set": {"payment_status": "expired", "status": "expired"}},
+    )
+    await _release_reservation(payment_tx["listing_id"], payment_tx["session_id"])
+
+
 @api_router.post("/checkout/create")
 async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(get_current_user)):
-    listing = await db.listings.find_one({"id": data.listing_id, "status": "active"}, {"_id": 0})
-    if not listing:
-        raise HTTPException(status_code=404, detail="Annuncio non disponibile")
-    if listing["seller_id"] == user["id"]:
-        raise HTTPException(status_code=400, detail="Non puoi acquistare il tuo annuncio")
+    # origin_url from the client is ignored: return pages are served by this API.
+    await release_expired_reservations()
+    stripe.api_key = STRIPE_API_KEY
+    now = datetime.now(timezone.utc)
+
+    # The same buyer coming back to an open checkout gets the same Stripe page.
     existing = await db.payment_transactions.find_one({
         "listing_id": data.listing_id, "buyer_id": user["id"],
         "payment_status": {"$in": ["paid", "initiated"]}
-    })
+    }, {"_id": 0})
+    if existing and existing["payment_status"] == "paid":
+        raise HTTPException(status_code=400, detail="Hai già acquistato questo articolo")
     if existing:
-        raise HTTPException(status_code=400, detail="Hai già un pagamento in corso per questo articolo")
-    
+        try:
+            old_session = stripe.checkout.Session.retrieve(existing["session_id"])
+        except Exception as e:
+            logger.error(f"Stripe retrieve failed: {e}")
+            old_session = None
+        if old_session is not None and old_session.payment_status == "paid":
+            await _mark_paid_and_complete(existing)
+            raise HTTPException(status_code=400, detail="Hai già acquistato questo articolo")
+        if old_session is not None and old_session.status == "open" and old_session.url:
+            return {"checkout_url": old_session.url, "session_id": existing["session_id"], "tx_id": existing["id"]}
+        if old_session is not None:
+            await _expire_payment(existing)
+        else:
+            raise HTTPException(status_code=503, detail="Pagamento temporaneamente non disponibile, riprova")
+
+    listing = await db.listings.find_one({"id": data.listing_id}, {"_id": 0})
+    if listing and listing.get("status") == "reserved":
+        raise HTTPException(status_code=409, detail="Qualcuno sta già acquistando questo articolo. Riprova tra poco.")
+    if not listing or listing.get("status") != "active":
+        raise HTTPException(status_code=404, detail="Annuncio non disponibile")
+    if listing["seller_id"] == user["id"]:
+        raise HTTPException(status_code=400, detail="Non puoi acquistare il tuo annuncio")
+
+    # Reserve the listing atomically: only one buyer at a time can pay for it.
+    reserved_until = now + timedelta(minutes=CHECKOUT_RESERVATION_MINUTES)
+    tx_id = str(uuid.uuid4())
+    reserved = await db.listings.update_one(
+        {"id": data.listing_id, "status": "active"},
+        {"$set": {"status": "reserved", "reserved_by": user["id"],
+                  "reserved_until": reserved_until.isoformat(), "reserved_session_id": f"pending:{tx_id}"}},
+    )
+    if reserved.modified_count != 1:
+        raise HTTPException(status_code=409, detail="Qualcuno sta già acquistando questo articolo. Riprova tra poco.")
+
     commission = round(listing["price"] * COMMISSION_RATE, 2)
     total = round(listing["price"] + commission, 2)
-    
-    origin_url = data.origin_url.rstrip('/')
-    success_url = f"{origin_url}/payment-success?session_id={{CHECKOUT_SESSION_ID}}"
-    cancel_url = f"{origin_url}/payment-cancel"
-    
-    stripe.api_key = STRIPE_API_KEY
-    
-    tx_id = str(uuid.uuid4())
+
+    success_url = f"{PUBLIC_BASE_URL}/payment-success?session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{PUBLIC_BASE_URL}/payment-cancel"
+
     metadata = {
         "tx_id": tx_id,
         "listing_id": data.listing_id,
@@ -862,8 +1008,7 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         "seller_id": listing["seller_id"],
         "commission": str(commission),
     }
-    
-    # Create Stripe checkout session
+
     try:
         session = stripe.checkout.Session.create(
             payment_method_types=['card'],
@@ -872,9 +1017,9 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
                     'currency': 'eur',
                     'product_data': {
                         'name': listing["title"],
-                        'description': f'Acquisto su Second Chance Market',
+                        'description': 'Acquisto su Second Chance Market',
                     },
-                    'unit_amount': int(total * 100),  # Stripe uses cents
+                    'unit_amount': int(round(total * 100)),  # Stripe uses cents
                 },
                 'quantity': 1,
             }],
@@ -882,11 +1027,21 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
             success_url=success_url,
             cancel_url=cancel_url,
             metadata=metadata,
+            expires_at=int((now + timedelta(minutes=CHECKOUT_RESERVATION_MINUTES)).timestamp()),
         )
     except Exception as e:
         logger.error(f"Stripe checkout creation failed: {e}")
+        await db.listings.update_one(
+            {"id": data.listing_id, "status": "reserved", "reserved_session_id": f"pending:{tx_id}"},
+            {"$set": {"status": "active"}, "$unset": {"reserved_by": "", "reserved_until": "", "reserved_session_id": ""}},
+        )
         raise HTTPException(status_code=500, detail="Errore nella creazione del pagamento")
-    
+
+    await db.listings.update_one(
+        {"id": data.listing_id, "reserved_session_id": f"pending:{tx_id}"},
+        {"$set": {"reserved_session_id": session.id}},
+    )
+
     payment_tx = {
         "id": tx_id,
         "session_id": session.id,
@@ -903,44 +1058,49 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         "currency": "eur",
         "payment_status": "initiated",
         "status": "pending",
-        "created_at": datetime.now(timezone.utc).isoformat()
+        "created_at": now.isoformat()
     }
     await db.payment_transactions.insert_one(payment_tx)
-    
+
     return {"checkout_url": session.url, "session_id": session.id, "tx_id": tx_id}
+
+
+async def _mark_paid_and_complete(payment_tx: dict):
+    """Mark a payment as paid exactly once, then complete the purchase."""
+    result = await db.payment_transactions.update_one(
+        {"id": payment_tx["id"], "payment_status": {"$ne": "paid"}},
+        {"$set": {"payment_status": "paid", "status": "completed",
+                  "paid_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    if result.modified_count == 1:
+        await _complete_purchase(payment_tx)
+
 
 @api_router.get("/checkout/status/{session_id}")
 async def check_payment_status(session_id: str, request: Request, user=Depends(get_current_user)):
     payment_tx = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
-    if not payment_tx:
+    if not payment_tx or user["id"] not in (payment_tx["buyer_id"], payment_tx["seller_id"]):
         raise HTTPException(status_code=404, detail="Transazione non trovata")
-    
+
     if payment_tx["payment_status"] == "paid":
         return {"status": "complete", "payment_status": "paid", "tx_id": payment_tx["id"]}
-    
+
     stripe.api_key = STRIPE_API_KEY
-    
+
     try:
         checkout_session = stripe.checkout.Session.retrieve(session_id)
     except Exception as e:
         logger.error(f"Stripe status check failed: {e}")
         return {"status": payment_tx.get("status", "pending"), "payment_status": payment_tx["payment_status"], "tx_id": payment_tx["id"]}
-    
-    if checkout_session.payment_status == "paid" and payment_tx["payment_status"] != "paid":
-        await db.payment_transactions.update_one(
-            {"session_id": session_id, "payment_status": {"$ne": "paid"}},
-            {"$set": {"payment_status": "paid", "status": "completed"}}
-        )
-        await _complete_purchase(payment_tx)
+
+    if checkout_session.payment_status == "paid":
+        await _mark_paid_and_complete(payment_tx)
         return {"status": "complete", "payment_status": "paid", "tx_id": payment_tx["id"]}
-    
+
     if checkout_session.status == "expired":
-        await db.payment_transactions.update_one(
-            {"session_id": session_id},
-            {"$set": {"payment_status": "expired", "status": "expired"}}
-        )
+        await _expire_payment(payment_tx)
         return {"status": "expired", "payment_status": "expired", "tx_id": payment_tx["id"]}
-    
+
     return {"status": "pending", "payment_status": checkout_session.payment_status, "tx_id": payment_tx["id"]}
 
 async def _complete_purchase(payment_tx: dict):
@@ -948,9 +1108,13 @@ async def _complete_purchase(payment_tx: dict):
     existing_tx = await db.transactions.find_one({"payment_tx_id": payment_tx["id"]})
     if existing_tx:
         return
-    
-    await db.listings.update_one({"id": payment_tx["listing_id"]}, {"$set": {"status": "sold"}})
-    
+
+    await db.listings.update_one(
+        {"id": payment_tx["listing_id"]},
+        {"$set": {"status": "sold", "sold_at": datetime.now(timezone.utc).isoformat()},
+         "$unset": {"reserved_by": "", "reserved_until": "", "reserved_session_id": ""}},
+    )
+
     tx_id = str(uuid.uuid4())
     transaction = {
         "id": tx_id,
@@ -968,8 +1132,11 @@ async def _complete_purchase(payment_tx: dict):
         "status": "completed",
         "created_at": datetime.now(timezone.utc).isoformat()
     }
-    await db.transactions.insert_one(transaction)
-    
+    try:
+        await db.transactions.insert_one(transaction)
+    except DuplicateKeyError:
+        return  # Another request completed this purchase at the same time
+
     chat_id = str(uuid.uuid4())
     chat = {
         "id": chat_id,
@@ -996,35 +1163,42 @@ async def _complete_purchase(payment_tx: dict):
 async def stripe_webhook(request: Request):
     body = await request.body()
     signature = request.headers.get("Stripe-Signature", "")
-    
-    stripe.api_key = STRIPE_API_KEY
-    webhook_secret = os.environ.get('STRIPE_WEBHOOK_SECRET', '')
-    
+
+    if not STRIPE_WEBHOOK_SECRET:
+        # Without the secret anyone could fake a "paid" event: refuse everything.
+        # Purchases are still confirmed by the app through /checkout/status.
+        logger.error("Webhook Stripe rifiutato: STRIPE_WEBHOOK_SECRET non impostato")
+        raise HTTPException(status_code=503, detail="Webhook non configurato")
+
     try:
-        if webhook_secret:
-            event = stripe.Webhook.construct_event(body, signature, webhook_secret)
-        else:
-            # If no webhook secret, parse the body directly (less secure)
-            import json
-            event = json.loads(body)
-        
-        if event.get('type') == 'checkout.session.completed':
-            session = event['data']['object']
-            session_id = session['id']
-            
-            if session.get('payment_status') == 'paid':
-                payment_tx = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
-                if payment_tx and payment_tx["payment_status"] != "paid":
-                    await db.payment_transactions.update_one(
-                        {"session_id": session_id, "payment_status": {"$ne": "paid"}},
-                        {"$set": {"payment_status": "paid", "status": "completed"}}
-                    )
-                    await _complete_purchase(payment_tx)
-        
-        return {"status": "ok"}
+        event = stripe.Webhook.construct_event(body, signature, STRIPE_WEBHOOK_SECRET)
     except Exception as e:
-        logger.error(f"Webhook error: {e}")
-        return {"status": "error"}
+        logger.warning(f"Webhook Stripe con firma non valida: {e}")
+        raise HTTPException(status_code=400, detail="Firma non valida")
+
+    event_type = event["type"]
+    session = event["data"]["object"]
+    if event_type not in ("checkout.session.completed", "checkout.session.async_payment_succeeded",
+                          "checkout.session.expired"):
+        return {"status": "ignored"}
+
+    session_id = session["id"]
+    metadata = session.get("metadata") or {}
+
+    # Listing purchase
+    payment_tx = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
+    if payment_tx:
+        if event_type == "checkout.session.expired":
+            await _expire_payment(payment_tx)
+        elif session.get("payment_status") == "paid":
+            await _mark_paid_and_complete(payment_tx)
+        return {"status": "ok"}
+
+    # Valuation service
+    valuation_id = metadata.get("valuation_id")
+    if valuation_id and event_type != "checkout.session.expired" and session.get("payment_status") == "paid":
+        await _activate_valuation(valuation_id, session_id)
+    return {"status": "ok"}
 
 # --- Transaction Routes ---
 @api_router.get("/transactions")
@@ -1036,7 +1210,6 @@ async def get_transactions(user=Depends(get_current_user)):
     return txs
 
 # --- Admin Routes ---
-ADMIN_EMAIL = os.environ.get('ADMIN_EMAIL', 'admin@scm.it')
 
 async def get_admin_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     user = await get_current_user(credentials)
@@ -1089,33 +1262,8 @@ async def admin_delete_listing(listing_id: str, user=Depends(get_admin_user)):
     logger.info(f"Admin deleted listing: {listing_id} - {listing.get('title')}")
     return {"message": f"Annuncio '{listing.get('title')}' eliminato"}
 
-@api_router.post("/admin/seed")
-async def admin_seed():
-    """Create admin account if not exists"""
-    existing = await db.users.find_one({"email": ADMIN_EMAIL})
-    if existing:
-        await db.users.update_one({"email": ADMIN_EMAIL}, {"$set": {"role": "admin"}})
-        return {"message": "Admin aggiornato", "email": ADMIN_EMAIL}
-    admin_id = str(uuid.uuid4())
-    admin_user = {
-        "id": admin_id,
-        "name": "Admin SCM",
-        "email": ADMIN_EMAIL,
-        "password_hash": pwd_context.hash("admin2024!"),
-        "latitude": 41.9028,
-        "longitude": 12.4964,
-        "neighborhood": "Roma, Lazio",
-        "regione": "Lazio",
-        "provincia": "Roma",
-        "location_updated_at": None,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "avatar": None,
-        "role": "admin",
-        "accepted_privacy_at": datetime.now(timezone.utc).isoformat(),
-        "accepted_rules_at": datetime.now(timezone.utc).isoformat(),
-    }
-    await db.users.insert_one(admin_user)
-    return {"message": "Admin creato", "email": ADMIN_EMAIL, "password": "admin2024!"}
+# /admin/seed was removed: it was public and created an admin with a fixed password.
+# To make someone admin, set role "admin" on their user directly in MongoDB.
 
 # --- Chat Routes ---
 @api_router.get("/chats")
@@ -1162,53 +1310,7 @@ async def get_categories():
     return result
 
 # --- Seed Data ---
-@api_router.post("/seed")
-async def seed_data():
-    existing = await db.listings.count_documents({})
-    if existing > 0:
-        return {"message": "Dati già presenti", "count": existing}
-    
-    seller_id = str(uuid.uuid4())
-    seller = {
-        "id": seller_id, "name": "Marco Rossi", "email": "marco@demo.it",
-        "password_hash": pwd_context.hash("demo123"),
-        "latitude": 41.8894, "longitude": 12.4726, "neighborhood": "Roma, Lazio",
-        "regione": "Lazio", "provincia": "Roma",
-        "location_updated_at": None, "created_at": datetime.now(timezone.utc).isoformat(), "avatar": None
-    }
-    seller2_id = str(uuid.uuid4())
-    seller2 = {
-        "id": seller2_id, "name": "Giulia Bianchi", "email": "giulia@demo.it",
-        "password_hash": pwd_context.hash("demo123"),
-        "latitude": 45.4642, "longitude": 9.1900, "neighborhood": "Milano, Lombardia",
-        "regione": "Lombardia", "provincia": "Milano",
-        "location_updated_at": None, "created_at": datetime.now(timezone.utc).isoformat(), "avatar": None
-    }
-    await db.users.insert_many([seller, seller2])
-    
-    sample_listings = [
-        {"title": "iPhone 13 Pro", "description": "Perfette condizioni, batteria 89%. Include caricatore originale.", "price": 450.00, "category": "Elettronica", "condition": "Come nuovo", "seller_id": seller_id, "seller_name": "Marco Rossi", "seller_neighborhood": "Roma, Lazio", "latitude": 41.8894, "longitude": 12.4726},
-        {"title": "MacBook Air M1", "description": "Usato poco, 256GB, grigio siderale. Ideale per studenti.", "price": 680.00, "category": "Elettronica", "condition": "Buono", "seller_id": seller2_id, "seller_name": "Giulia Bianchi", "seller_neighborhood": "Milano, Lombardia", "latitude": 45.4642, "longitude": 9.1900},
-        {"title": "Giacca Pelle Vintage", "description": "Giacca in vera pelle anni '80, taglia M. Un pezzo unico.", "price": 85.00, "category": "Abbigliamento", "condition": "Buono", "seller_id": seller_id, "seller_name": "Marco Rossi", "seller_neighborhood": "Roma, Lazio", "latitude": 41.8894, "longitude": 12.4726},
-        {"title": "Sneakers Nike Air Max", "description": "Taglia 42, usate poche volte. Colore bianco/nero.", "price": 55.00, "category": "Abbigliamento", "condition": "Come nuovo", "seller_id": seller2_id, "seller_name": "Giulia Bianchi", "seller_neighborhood": "Milano, Lombardia", "latitude": 45.4642, "longitude": 9.1900},
-        {"title": "Libreria in Legno", "description": "Libreria Ikea Billy, colore noce. 80x200cm. Smontata.", "price": 40.00, "category": "Casa & Arredamento", "condition": "Buono", "seller_id": seller_id, "seller_name": "Marco Rossi", "seller_neighborhood": "Roma, Lazio", "latitude": 41.8894, "longitude": 12.4726},
-        {"title": "Lampada Design", "description": "Lampada da tavolo stile industriale, funzionante.", "price": 25.00, "category": "Casa & Arredamento", "condition": "Discreto", "seller_id": seller2_id, "seller_name": "Giulia Bianchi", "seller_neighborhood": "Milano, Lombardia", "latitude": 45.4642, "longitude": 9.1900},
-        {"title": "Bici da Corsa Bianchi", "description": "Telaio alluminio, cambio Shimano 105. Taglia 54.", "price": 320.00, "category": "Sport & Tempo Libero", "condition": "Buono", "seller_id": seller_id, "seller_name": "Marco Rossi", "seller_neighborhood": "Roma, Lazio", "latitude": 41.8894, "longitude": 12.4726},
-        {"title": "Racchetta Tennis Wilson", "description": "Wilson Blade 98, corde recenti. Grip taglia 3.", "price": 60.00, "category": "Sport & Tempo Libero", "condition": "Come nuovo", "seller_id": seller2_id, "seller_name": "Giulia Bianchi", "seller_neighborhood": "Milano, Lombardia", "latitude": 45.4642, "longitude": 9.1900},
-        {"title": "Collezione Harry Potter", "description": "Saga completa 7 libri, edizione italiana. Ottime condizioni.", "price": 35.00, "category": "Libri & Media", "condition": "Buono", "seller_id": seller_id, "seller_name": "Marco Rossi", "seller_neighborhood": "Roma, Lazio", "latitude": 41.8894, "longitude": 12.4726},
-        {"title": "Vinili Jazz Collection", "description": "10 vinili jazz classici, Miles Davis, Coltrane. Perfetti.", "price": 75.00, "category": "Libri & Media", "condition": "Come nuovo", "seller_id": seller2_id, "seller_name": "Giulia Bianchi", "seller_neighborhood": "Milano, Lombardia", "latitude": 45.4642, "longitude": 9.1900},
-        {"title": "Valigia Samsonite", "description": "Valigia grande, 4 ruote, colore nero. Usata 2 volte.", "price": 45.00, "category": "Altro", "condition": "Come nuovo", "seller_id": seller_id, "seller_name": "Marco Rossi", "seller_neighborhood": "Roma, Lazio", "latitude": 41.8894, "longitude": 12.4726},
-        {"title": "Set Pentole Acciaio", "description": "Set 5 pentole acciaio inox, marca Lagostina.", "price": 50.00, "category": "Altro", "condition": "Buono", "seller_id": seller2_id, "seller_name": "Giulia Bianchi", "seller_neighborhood": "Milano, Lombardia", "latitude": 45.4642, "longitude": 9.1900},
-    ]
-    
-    for item in sample_listings:
-        item["id"] = str(uuid.uuid4())
-        item["images"] = []
-        item["status"] = "active"
-        item["created_at"] = datetime.now(timezone.utc).isoformat()
-    
-    await db.listings.insert_many(sample_listings)
-    return {"message": f"Seed completato: {len(sample_listings)} annunci creati"}
+# The public /seed endpoint was removed: it created demo accounts with weak passwords.
 
 # --- Reports Routes ---
 @api_router.post("/reports")
@@ -1243,10 +1345,10 @@ async def create_report(data: ReportCreate, user=Depends(get_current_user)):
     send_email(
         "support@secondchancemarket.store",
         f"Nuova Segnalazione: {data.reason}",
-        f"<p>Nuova segnalazione da <b>{user['name']}</b> ({user['email']})</p>"
-        f"<p>Tipo: {data.reported_type}</p>"
-        f"<p>Motivo: {data.reason}</p>"
-        f"<p>Descrizione: {data.description}</p>"
+        f"<p>Nuova segnalazione da <b>{esc(user['name'])}</b> ({esc(user['email'])})</p>"
+        f"<p>Tipo: {esc(data.reported_type)}</p>"
+        f"<p>Motivo: {esc(data.reason)}</p>"
+        f"<p>Descrizione: {esc(data.description)}</p>"
     )
     
     return {"message": "Segnalazione inviata. Grazie per aiutarci a mantenere la community sicura."}
@@ -1405,8 +1507,8 @@ async def create_valuation_checkout(data: ValuationRequest, user=Depends(get_cur
                 'quantity': 1,
             }],
             mode='payment',
-            success_url=f"{data.origin_url}/valuation-success?session_id={{CHECKOUT_SESSION_ID}}&valuation_id={valuation_id}",
-            cancel_url=f"{data.origin_url}/valuation-cancel?valuation_id={valuation_id}",
+            success_url=f"{PUBLIC_BASE_URL}/valuation-success?session_id={{CHECKOUT_SESSION_ID}}&valuation_id={valuation_id}",
+            cancel_url=f"{PUBLIC_BASE_URL}/valuation-cancel?valuation_id={valuation_id}",
             metadata={
                 'valuation_id': valuation_id,
                 'user_id': user["id"],
@@ -1414,44 +1516,61 @@ async def create_valuation_checkout(data: ValuationRequest, user=Depends(get_cur
         )
         return {"checkout_url": session.url, "valuation_id": valuation_id}
     except Exception as e:
+        logger.error(f"Stripe valuation checkout failed: {e}")
         await db.valuations.delete_one({"id": valuation_id})
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Errore nella creazione del pagamento")
+
+async def _activate_valuation(valuation_id: str, session_id: str) -> bool:
+    """Mark a valuation as paid once and notify the operators."""
+    result = await db.valuations.update_one(
+        {"id": valuation_id, "status": "pending_payment"},
+        {"$set": {
+            "status": "paid",
+            "stripe_session_id": session_id,
+            "paid_at": datetime.now(timezone.utc).isoformat(),
+        }}
+    )
+    if result.modified_count != 1:
+        return False
+    valuation = await db.valuations.find_one({"id": valuation_id})
+    if valuation:
+        send_email(
+            "support@secondchancemarket.store",
+            "Nuova Richiesta di Valutazione",
+            f"<p>Nuova valutazione pagata da <b>{esc(valuation['user_name'])}</b></p>"
+            f"<p>Categoria: {esc(valuation['category'])}</p>"
+            f"<p>Datazione: {esc(valuation['dating'])}</p>"
+            f"<p>Condizioni: {esc(valuation['condition'])}</p>"
+            f"<p>Descrizione: {esc(valuation['description'])}</p>"
+        )
+    return True
+
 
 @api_router.get("/valuations/status/{session_id}")
-async def check_valuation_payment(session_id: str, valuation_id: str):
+async def check_valuation_payment(session_id: str, valuation_id: str, user=Depends(get_current_user)):
     """Check valuation payment status and activate if paid"""
-    import stripe
+    valuation = await db.valuations.find_one({"id": valuation_id}, {"_id": 0, "images": 0})
+    if not valuation or valuation["user_id"] != user["id"]:
+        raise HTTPException(status_code=404, detail="Valutazione non trovata")
+    if valuation["status"] != "pending_payment":
+        return {"status": "paid", "message": "Pagamento confermato! Un operatore ti contatterà presto."}
+
     stripe.api_key = STRIPE_API_KEY
-    
     try:
         session = stripe.checkout.Session.retrieve(session_id)
-        if session.payment_status == 'paid':
-            await db.valuations.update_one(
-                {"id": valuation_id},
-                {"$set": {
-                    "status": "paid",
-                    "stripe_session_id": session_id,
-                    "paid_at": datetime.now(timezone.utc).isoformat(),
-                }}
-            )
-            
-            # Notify admin
-            valuation = await db.valuations.find_one({"id": valuation_id})
-            if valuation:
-                send_email(
-                    "support@secondchancemarket.store",
-                    "Nuova Richiesta di Valutazione",
-                    f"<p>Nuova valutazione pagata da <b>{valuation['user_name']}</b></p>"
-                    f"<p>Categoria: {valuation['category']}</p>"
-                    f"<p>Datazione: {valuation['dating']}</p>"
-                    f"<p>Condizioni: {valuation['condition']}</p>"
-                    f"<p>Descrizione: {valuation['description']}</p>"
-                )
-            
-            return {"status": "paid", "message": "Pagamento confermato! Un operatore ti contatterà presto."}
-        return {"status": "pending", "message": "Pagamento in attesa"}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Stripe valuation status failed: {e}")
+        raise HTTPException(status_code=502, detail="Impossibile verificare il pagamento, riprova")
+
+    # The Stripe session must belong to this valuation, otherwise one payment could unlock many.
+    metadata = session.metadata or {}
+    if metadata.get("valuation_id") != valuation_id:
+        raise HTTPException(status_code=400, detail="Pagamento non valido per questa valutazione")
+
+    if session.payment_status == 'paid':
+        await _activate_valuation(valuation_id, session_id)
+        return {"status": "paid", "message": "Pagamento confermato! Un operatore ti contatterà presto."}
+    return {"status": "pending", "message": "Pagamento in attesa"}
 
 @api_router.get("/valuations")
 async def get_user_valuations(user=Depends(get_current_user)):
@@ -1526,10 +1645,10 @@ async def complete_valuation(valuation_id: str, estimated_value: float, operator
     send_email(
         valuation["user_email"],
         "La tua Valutazione è Pronta!",
-        f"<p>Ciao {valuation['user_name']},</p>"
+        f"<p>Ciao {esc(valuation['user_name'])},</p>"
         f"<p>La valutazione del tuo oggetto è stata completata.</p>"
         f"<p><b>Valore stimato: €{estimated_value:.2f}</b></p>"
-        f"<p>Note: {operator_notes}</p>"
+        f"<p>Note: {esc(operator_notes)}</p>"
         f"<p>Apri l'app per vedere i dettagli completi.</p>"
     )
     
@@ -1554,11 +1673,74 @@ app.include_router(api_router)
 async def serve_admin_panel():
     admin_html_path = ROOT_DIR / "admin_panel.html"
     with open(admin_html_path, "r") as f:
-        return HTMLResponse(content=f.read())
+        return HTMLResponse(
+            content=f.read(),
+            headers={
+                "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                                           "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                                           "connect-src 'self'; frame-ancestors 'none'",
+                "X-Frame-Options": "DENY",
+            },
+        )
+
+
+# --- Stripe return pages (shown in the in-app browser after checkout) ---
+def _return_page(title: str, text: str, deep_link: str) -> HTMLResponse:
+    page = f"""<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title)}</title>
+<style>
+body {{ font-family: -apple-system, Helvetica, Arial, sans-serif; background:#F7F5F0; color:#2B2B2B;
+       display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; }}
+.card {{ background:#fff; border-radius:16px; padding:32px 24px; max-width:360px; text-align:center;
+        box-shadow:0 4px 20px rgba(0,0,0,.06); }}
+h1 {{ color:#2D5A3D; font-size:22px; margin:0 0 12px; }}
+p {{ line-height:1.5; margin:0 0 20px; }}
+a {{ display:inline-block; background:#2D5A3D; color:#fff; padding:12px 22px; border-radius:999px;
+     text-decoration:none; font-weight:600; }}
+</style></head>
+<body><div class="card"><h1>{esc(title)}</h1><p>{esc(text)}</p>
+<a href="{esc(deep_link)}">Torna all'app</a></div></body></html>"""
+    return HTMLResponse(content=page)
+
+
+@app.get("/payment-success", response_class=HTMLResponse)
+async def payment_success_page():
+    return _return_page("Pagamento completato",
+                        "Grazie! Chiudi questa pagina per tornare all'app: troverai la chat con il venditore nella sezione Chat.",
+                        "secondchancemarket://chats")
+
+
+@app.get("/payment-cancel", response_class=HTMLResponse)
+async def payment_cancel_page():
+    return _return_page("Pagamento annullato",
+                        "Non ti è stato addebitato nulla. Chiudi questa pagina per tornare all'app.",
+                        "secondchancemarket://")
+
+
+@app.get("/valuation-success", response_class=HTMLResponse)
+async def valuation_success_page():
+    return _return_page("Pagamento completato",
+                        "Grazie! Chiudi questa pagina e torna all'app: un operatore valuterà il tuo oggetto.",
+                        "secondchancemarket://my-valuations")
+
+
+@app.get("/valuation-cancel", response_class=HTMLResponse)
+async def valuation_cancel_page():
+    return _return_page("Pagamento annullato",
+                        "Non ti è stato addebitato nulla. Chiudi questa pagina per tornare all'app.",
+                        "secondchancemarket://")
+
+
+@app.get("/")
+async def root():
+    return {"status": "ok", "service": "Second Chance Market API"}
+
 
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
+    allow_credentials=False,  # The API uses Bearer tokens, not cookies
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
@@ -1573,6 +1755,12 @@ async def startup():
     await db.listings.create_index("seller_id")
     await db.listings.create_index("status")
     await db.transactions.create_index("id", unique=True)
+    await db.listings.create_index([("status", 1), ("reserved_until", 1)])
+    try:
+        # Guarantees a payment creates at most one sale, even with concurrent confirmations.
+        await db.transactions.create_index("payment_tx_id", unique=True, sparse=True)
+    except Exception as e:
+        logger.error(f"Indice unico payment_tx_id non creato (duplicati esistenti?): {e}")
     await db.chats.create_index("id", unique=True)
     await db.payment_transactions.create_index("id", unique=True)
     await db.payment_transactions.create_index("session_id", unique=True)

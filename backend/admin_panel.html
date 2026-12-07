@@ -109,7 +109,15 @@
 
 <script>
 const API_BASE = window.location.origin + '/api';
-let token = localStorage.getItem('admin_token');
+// The token lives only for this browser tab, not in persistent storage.
+localStorage.removeItem('admin_token');
+let token = sessionStorage.getItem('admin_token');
+
+function esc(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
 async function apiCall(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...options.headers };
@@ -132,12 +140,12 @@ async function doLogin() {
       method: 'POST', body: JSON.stringify({ email, password })
     });
     token = res.token;
-    localStorage.setItem('admin_token', token);
+    sessionStorage.setItem('admin_token', token);
     // Verify admin role
     const me = await apiCall('/auth/me');
     if (me.role !== 'admin') {
       token = null;
-      localStorage.removeItem('admin_token');
+      sessionStorage.removeItem('admin_token');
       errorEl.textContent = 'Accesso riservato agli amministratori';
       return;
     }
@@ -150,7 +158,7 @@ async function doLogin() {
 
 function doLogout() {
   token = null;
-  localStorage.removeItem('admin_token');
+  sessionStorage.removeItem('admin_token');
   document.getElementById('loginContainer').classList.remove('hidden');
   document.getElementById('dashboard').classList.remove('active');
 }
@@ -190,26 +198,36 @@ async function loadDashboardData() {
       const date = u.created_at ? new Date(u.created_at).toLocaleDateString('it-IT') : 'N/D';
       const roleBadge = u.role === 'admin' ? '<span class="badge badge-admin">Admin</span>' : '<span class="badge badge-user">Utente</span>';
       const privacyBadge = u.accepted_privacy_at ? '<span class="badge badge-privacy">Accettata</span>' : '<span class="badge badge-user">N/D</span>';
-      const deleteBtn = u.role !== 'admin' ? '<button class="btn-danger" onclick="deleteUser(\'' + u.id + '\', \'' + u.name.replace(/'/g, "\\'") + '\')">Elimina</button>' : '';
-      
+      const deleteBtn = u.role !== 'admin'
+        ? '<button class="btn-danger" data-user-id="' + esc(u.id) + '" data-user-name="' + esc(u.name) + '">Elimina</button>'
+        : '';
+
       html += '<tr>';
-      html += '<td><div class="user-cell"><div class="user-avatar">' + initial + '</div>' + (u.name || 'N/D') + '</div></td>';
-      html += '<td>' + (u.email || 'N/D') + '</td>';
-      html += '<td>' + (u.neighborhood || 'N/D') + '</td>';
+      html += '<td><div class="user-cell"><div class="user-avatar">' + esc(initial) + '</div>' + esc(u.name || 'N/D') + '</div></td>';
+      html += '<td>' + esc(u.email || 'N/D') + '</td>';
+      html += '<td>' + esc(u.neighborhood || 'N/D') + '</td>';
       html += '<td>' + roleBadge + '</td>';
-      html += '<td>' + (u.listings_count || 0) + '</td>';
-      html += '<td>' + (u.purchases_count || 0) + '</td>';
+      html += '<td>' + Number(u.listings_count || 0) + '</td>';
+      html += '<td>' + Number(u.purchases_count || 0) + '</td>';
       html += '<td>' + privacyBadge + '</td>';
-      html += '<td>' + date + '</td>';
+      html += '<td>' + esc(date) + '</td>';
       html += '<td>' + deleteBtn + '</td>';
       html += '</tr>';
     }
     html += '</tbody></table>';
     document.getElementById('usersTableContainer').innerHTML = html;
   } catch (e) {
-    document.getElementById('usersTableContainer').innerHTML = '<div class="loading" style="color:#D9534F">' + e.message + '</div>';
+    const box = document.getElementById('usersTableContainer');
+    box.innerHTML = '<div class="loading" style="color:#D9534F"></div>';
+    box.firstChild.textContent = e.message;
   }
 }
+
+// Delete buttons: read id and name from data attributes (never build JS from user text)
+document.getElementById('usersTableContainer').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-user-id]');
+  if (btn) deleteUser(btn.dataset.userId, btn.dataset.userName);
+});
 
 async function deleteUser(userId, userName) {
   if (!confirm('Sei sicuro di voler eliminare ' + userName + '?\n\nI suoi annunci verranno rimossi.')) return;
@@ -233,7 +251,7 @@ async function deleteUser(userId, userName) {
         return;
       }
     } catch {}
-    localStorage.removeItem('admin_token');
+    sessionStorage.removeItem('admin_token');
     token = null;
   }
 })();
