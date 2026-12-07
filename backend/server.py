@@ -30,7 +30,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(level
 logger = logging.getLogger(__name__)
 
 mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
+client = AsyncIOMotorClient(mongo_url, serverSelectionTimeoutMS=10000)
 db = client[os.environ.get('DB_NAME', 'second_chance_market')]
 
 JWT_SECRET = os.environ.get('JWT_SECRET')
@@ -1748,6 +1748,24 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def startup():
+    # Index creation must never stop the API from starting (e.g. MongoDB slow or paused).
+    try:
+        await _create_indexes()
+        logger.info("Indici MongoDB pronti")
+    except Exception as e:
+        logger.error(f"Creazione indici MongoDB fallita, l'API parte comunque: {e}")
+
+
+@app.get("/api/health")
+async def health():
+    try:
+        await db.command("ping")
+        return {"status": "ok", "database": "ok"}
+    except Exception:
+        return {"status": "degraded", "database": "unreachable"}
+
+
+async def _create_indexes():
     await db.users.create_index("email", unique=True)
     await db.users.create_index("id", unique=True)
     await db.listings.create_index("id", unique=True)
