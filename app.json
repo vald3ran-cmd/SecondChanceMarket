@@ -11,7 +11,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "store.secondchancemarket.app",
-      "buildNumber": "12",
+      "buildNumber": "14",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Scegli foto per il tuo profilo e annunci",
         "NSCameraUsageDescription": "Scatta foto per i tuoi annunci",

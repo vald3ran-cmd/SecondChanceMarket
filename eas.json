@@ -23,7 +23,7 @@
     "production": {
       "autoIncrement": true,
       "ios": {
-        "image": "latest"
+        "image": "sdk-54"
       },
       "android": {
         "image": "latest",
