@@ -79,8 +79,12 @@ _rate_buckets: Dict[str, deque] = defaultdict(deque)
 
 def rate_limit(name: str, max_calls: int, per_seconds: int):
     async def _limit(request: Request):
+        # Render sits behind Cloudflare: prefer the headers it sets, then the first X-Forwarded-For entry.
         forwarded = request.headers.get("x-forwarded-for", "")
-        ip = forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+        ip = (request.headers.get("cf-connecting-ip")
+              or request.headers.get("true-client-ip")
+              or (forwarded.split(",")[0].strip() if forwarded else "")
+              or (request.client.host if request.client else "unknown"))
         key = f"{name}:{ip}"
         now = time.monotonic()
         bucket = _rate_buckets[key]
