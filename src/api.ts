@@ -14,7 +14,18 @@ async function request(path: string, options: RequestInit = {}) {
   };
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE_URL}/api${path}`, { ...options, headers });
+  // Il server (Render Free) può impiegare fino a ~1 minuto a svegliarsi:
+  // timeout ampio, così la richiesta non resta appesa per sempre.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90000);
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}/api${path}`, { ...options, headers, signal: controller.signal });
+  } catch (e: any) {
+    throw new Error(e?.name === 'AbortError' ? 'Il server non risponde, riprova tra poco' : 'Connessione non riuscita');
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Errore sconosciuto' }));
     throw new Error(err.detail || `Errore ${res.status}`);

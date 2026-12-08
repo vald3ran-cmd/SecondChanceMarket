@@ -37,9 +37,13 @@ export default function HomeScreen() {
   const [categories, setCategories] = useState<{ name: string; count: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
+    setLoadError(false);
+    const slowTimer = setTimeout(() => setSlow(true), 4000);
     try {
       const [cats, items] = await Promise.all([
         api.getCategories(),
@@ -49,7 +53,10 @@ export default function HomeScreen() {
       setListings(items);
     } catch (e) {
       console.error(e);
+      setLoadError(true);
     } finally {
+      clearTimeout(slowTimer);
+      setSlow(false);
       setLoading(false);
       setRefreshing(false);
     }
@@ -131,6 +138,29 @@ export default function HomeScreen() {
         <ScreenBackground />
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={COLORS.brand.primary} />
+          {slow && (
+            <Text style={styles.loadingText}>
+              Stiamo aprendo il mercatino…{'\n'}Il primo avvio può richiedere fino a un minuto.
+            </Text>
+          )}
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (loadError && listings.length === 0) {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <ScreenBackground />
+        <View style={styles.loadingContainer}>
+          <Text style={styles.loadingText}>Non riusciamo a raggiungere il mercatino.{'\n'}Controlla la connessione e riprova.</Text>
+          <TouchableOpacity
+            testID="home-retry"
+            style={styles.retryButton}
+            onPress={() => { setLoading(true); loadData(); }}
+          >
+            <Text style={styles.retryText}>Riprova</Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     );
@@ -232,7 +262,16 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg.primary },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: SPACING.lg },
+  loadingText: {
+    marginTop: SPACING.md, textAlign: 'center', fontSize: 14, lineHeight: 20,
+    fontFamily: FONTS.body, color: COLORS.text.muted,
+  },
+  retryButton: {
+    marginTop: SPACING.lg, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm,
+    borderRadius: RADIUS.md, backgroundColor: COLORS.brand.primary,
+  },
+  retryText: { color: '#fff', fontSize: 15, fontFamily: FONTS.bodySemiBold },
   listContent: { padding: SPACING.lg, paddingBottom: 100 },
   row: { justifyContent: 'space-between' },
   header: {
