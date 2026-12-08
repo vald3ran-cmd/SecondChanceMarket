@@ -1,0 +1,23 @@
+# Tiene sveglio il backend su Render (piano Free: si addormenta dopo 15 min
+# senza traffico e il primo avvio dell'app aspetta ~1 minuto) e, tramite
+# /api/health che fa un ping al database, evita che MongoDB Atlas vada in pausa.
+name: keep-alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping API
+        run: |
+          for url in https://secondchancemarket-api.onrender.com/api/health; do
+            for i in 1 2 3; do
+              if curl -fsS --max-time 90 "$url"; then echo; break; fi
+              echo "tentativo $i fallito, riprovo"; sleep 20
+            done
+          done
