@@ -19,6 +19,7 @@ import re
 import html
 import time
 import json
+import asyncio
 from collections import defaultdict, deque
 import resend
 from pymongo.errors import DuplicateKeyError
@@ -44,6 +45,9 @@ JWT_EXPIRE_HOURS = 72
 
 STRIPE_API_KEY = os.environ.get('STRIPE_API_KEY')
 STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', '')
+# Events of connected accounts (account.updated) come from a separate "Connect" endpoint
+# in the Stripe dashboard, which has its own signing secret.
+STRIPE_CONNECT_WEBHOOK_SECRET = os.environ.get('STRIPE_CONNECT_WEBHOOK_SECRET', '')
 RESEND_API_KEY = os.environ.get('RESEND_API_KEY')
 
 # Public URL of this API, used for Stripe return pages (never taken from the client).
@@ -57,6 +61,7 @@ CHECKOUT_RESERVATION_MINUTES = 31
 
 # Setup Resend
 resend.api_key = RESEND_API_KEY
+SUPPORT_EMAIL = os.environ.get('SUPPORT_EMAIL', 'support@secondchancemarket.store')
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 security = HTTPBearer()
@@ -102,6 +107,20 @@ import stripe
 CATEGORIES = ["Elettronica", "Abbigliamento", "Casa & Arredamento", "Sport & Tempo Libero", "Libri & Media", "Altro"]
 CONDITIONS = ["Nuovo", "Come nuovo", "Buono", "Discreto", "Da riparare"]
 COMMISSION_RATE = 0.05
+
+# Escrow: the buyer's money stays on the SCM Stripe account until the item is handed over.
+# After the seller marks the item as handed over, the buyer has this many days to confirm
+# or open a dispute; then the money is released to the seller automatically.
+AUTO_RELEASE_DAYS = int(os.environ.get('AUTO_RELEASE_DAYS', '3'))
+# Payout states of a sale (transactions.payout_status)
+PAYOUT_HELD = "held"                # paid, waiting for the handover
+PAYOUT_HANDED_OVER = "handed_over"  # seller says handed over, auto-release scheduled
+PAYOUT_RELEASING = "releasing"      # transfer to the seller in progress
+PAYOUT_RELEASED = "released"        # money transferred to the seller's Stripe account
+PAYOUT_DISPUTED = "disputed"        # buyer opened a dispute: frozen until an admin decides
+PAYOUT_REFUNDED = "refunded"        # money returned to the buyer
+# Older sales (before escrow): "transferred" (destination charge), "to_pay", "paid_manually"
+PAYOUT_OPEN_STATES = [PAYOUT_HELD, PAYOUT_HANDED_OVER, PAYOUT_RELEASING, PAYOUT_DISPUTED]
 
 # --- Italian Macro Areas ---
 MACRO_AREAS: List[Dict] = [
@@ -358,7 +377,8 @@ def send_email(to: str, subject: str, html: str):
 
 def send_verification_email(to: str, name: str, token: str):
     """Send email verification link"""
-    verification_url = f"https://secondchancemarket.store/verify?token={token}"
+    # Served by this API (secondchancemarket.store has no verification page).
+    verification_url = f"{PUBLIC_BASE_URL}/verify-email?token={token}"
     html = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <h2 style="color: #2D5A3D;">Benvenuto su Second Chance Market!</h2>
@@ -676,7 +696,7 @@ async def get_me(user=Depends(get_current_user)):
         "rating_avg": user.get("rating_avg", 0),
         "rating_count": user.get("rating_count", 0),
         "created_at": user.get("created_at", ""),
-        "payouts_ready": bool(user.get("stripe_account_id") and user.get("stripe_charges_enabled")),
+        "payouts_ready": payouts_ready(user),
     }
 
 # --- User Routes ---
@@ -739,6 +759,12 @@ async def delete_account(user=Depends(get_current_user)):
     open_sale = await db.listings.find_one({"seller_id": user_id, "status": "reserved"})
     if open_sale:
         raise HTTPException(status_code=400, detail="Hai un pagamento in corso su un tuo annuncio. Riprova tra 30 minuti.")
+    open_payout = await db.transactions.find_one({
+        "$or": [{"buyer_id": user_id}, {"seller_id": user_id}],
+        "payout_status": {"$in": PAYOUT_OPEN_STATES}})
+    if open_payout:
+        raise HTTPException(status_code=400, detail="Hai una vendita o un acquisto non ancora concluso "
+                                                    "(pagamento in custodia). Concludilo prima di eliminare l'account.")
 
     await db.listings.delete_many({"seller_id": user_id, "status": {"$in": ["active", "removed"]}})
     await db.listings.update_many({"seller_id": user_id}, {"$set": {"seller_name": gone, "seller_neighborhood": ""}})
@@ -825,8 +851,20 @@ async def release_expired_reservations():
         {"$set": {"status": "active"}, "$unset": {"reserved_by": "", "reserved_until": "", "reserved_session_id": ""}},
     )
 
+def payouts_ready(user: Optional[dict]) -> bool:
+    """A seller can be paid only with a Stripe account that can receive transfers."""
+    return bool(user and user.get("stripe_account_id") and user.get("stripe_charges_enabled"))
+
+
+SELLER_NOT_READY = ("Per vendere devi prima attivare gli incassi con Stripe: "
+                    "vai su Profilo > Incassi e pagamenti.")
+
+
 @api_router.post("/listings")
 async def create_listing(data: ListingCreate, user=Depends(get_current_user)):
+    # SCM never keeps money for sellers by hand: selling requires Stripe Connect.
+    if not payouts_ready(user):
+        raise HTTPException(status_code=403, detail=SELLER_NOT_READY)
     if data.category not in CATEGORIES:
         raise HTTPException(status_code=400, detail="Categoria non valida")
     if data.condition not in CONDITIONS:
@@ -958,7 +996,10 @@ async def delete_listing(listing_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="Annuncio non trovato")
     if listing["seller_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="Non autorizzato")
-    await db.listings.delete_one({"id": listing_id})
+    # A listing being paid for or already sold is part of a sale: it must stay.
+    result = await db.listings.delete_one({"id": listing_id, "status": {"$in": ["active", "removed"]}})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=400, detail="Non puoi eliminare un annuncio in acquisto o già venduto")
     return {"message": "Annuncio eliminato"}
 
 # --- Stripe Payment Routes ---
@@ -1003,7 +1044,7 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
             logger.error(f"Stripe retrieve failed: {e}")
             old_session = None
         if old_session is not None and old_session.payment_status == "paid":
-            await _mark_paid_and_complete(existing)
+            await _mark_paid_and_complete(existing, getattr(old_session, "payment_intent", None))
             raise HTTPException(status_code=400, detail="Hai già acquistato questo articolo")
         if old_session is not None and old_session.status == "open" and old_session.url:
             return {"checkout_url": old_session.url, "session_id": existing["session_id"], "tx_id": existing["id"]}
@@ -1019,6 +1060,11 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         raise HTTPException(status_code=404, detail="Annuncio non disponibile")
     if listing["seller_id"] == user["id"]:
         raise HTTPException(status_code=400, detail="Non puoi acquistare il tuo annuncio")
+    seller = await db.users.find_one({"id": listing["seller_id"]}, {"_id": 0, "stripe_account_id": 1,
+                                                                     "stripe_charges_enabled": 1})
+    if not payouts_ready(seller):
+        raise HTTPException(status_code=409, detail="Il venditore non ha ancora attivato gli incassi: "
+                                                    "non è possibile acquistare questo articolo per ora.")
 
     # Reserve the listing atomically: only one buyer at a time can pay for it.
     reserved_until = now + timedelta(minutes=CHECKOUT_RESERVATION_MINUTES)
@@ -1039,14 +1085,11 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
     total = price_cents / 100
     seller_net = (price_cents - fee_cents) / 100
 
-    seller = await db.users.find_one({"id": listing["seller_id"]}, {"_id": 0, "stripe_account_id": 1,
-                                                                     "stripe_charges_enabled": 1})
-    connect_account = seller.get("stripe_account_id") if seller and seller.get("stripe_charges_enabled") else None
-    payment_intent_data = {"metadata": {"tx_id": tx_id, "listing_id": data.listing_id}}
-    if connect_account:
-        # Destination charge: the seller receives price - commission directly on their Stripe account.
-        payment_intent_data["application_fee_amount"] = fee_cents
-        payment_intent_data["transfer_data"] = {"destination": connect_account}
+    # Escrow (separate charges and transfers): the payment lands on the SCM account and is
+    # transferred to the seller only after the handover (see _release_payout).
+    connect_account = seller["stripe_account_id"]
+    payment_intent_data = {"metadata": {"tx_id": tx_id, "listing_id": data.listing_id},
+                           "transfer_group": tx_id}
 
     success_url = f"{PUBLIC_BASE_URL}/payment-success?session_id={{CHECKOUT_SESSION_ID}}"
     cancel_url = f"{PUBLIC_BASE_URL}/payment-cancel"
@@ -1057,7 +1100,7 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         "buyer_id": user["id"],
         "seller_id": listing["seller_id"],
         "commission": str(commission),
-        "payout_mode": "stripe_connect" if connect_account else "manual",
+        "payout_mode": "escrow",
     }
 
     try:
@@ -1108,7 +1151,7 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         "commission": commission,
         "total": total,
         "seller_net": seller_net,
-        "payout_mode": "stripe_connect" if connect_account else "manual",
+        "payout_mode": "escrow",
         "seller_stripe_account": connect_account,
         "currency": "eur",
         "payment_status": "initiated",
@@ -1120,14 +1163,17 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
     return {"checkout_url": session.url, "session_id": session.id, "tx_id": tx_id}
 
 
-async def _mark_paid_and_complete(payment_tx: dict):
+async def _mark_paid_and_complete(payment_tx: dict, payment_intent_id: Optional[str] = None):
     """Mark a payment as paid exactly once, then complete the purchase."""
+    update = {"payment_status": "paid", "status": "completed", "paid_at": datetime.now(timezone.utc).isoformat()}
+    if isinstance(payment_intent_id, str) and payment_intent_id:
+        update["payment_intent_id"] = payment_intent_id
     result = await db.payment_transactions.update_one(
         {"id": payment_tx["id"], "payment_status": {"$ne": "paid"}},
-        {"$set": {"payment_status": "paid", "status": "completed",
-                  "paid_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": update}
     )
     if result.modified_count == 1:
+        payment_tx = {**payment_tx, **update}
         await _complete_purchase(payment_tx)
 
 
@@ -1149,7 +1195,7 @@ async def check_payment_status(session_id: str, request: Request, user=Depends(g
         return {"status": payment_tx.get("status", "pending"), "payment_status": payment_tx["payment_status"], "tx_id": payment_tx["id"]}
 
     if checkout_session.payment_status == "paid":
-        await _mark_paid_and_complete(payment_tx)
+        await _mark_paid_and_complete(payment_tx, getattr(checkout_session, "payment_intent", None))
         return {"status": "complete", "payment_status": "paid", "tx_id": payment_tx["id"]}
 
     if checkout_session.status == "expired":
@@ -1158,22 +1204,71 @@ async def check_payment_status(session_id: str, request: Request, user=Depends(g
 
     return {"status": "pending", "payment_status": checkout_session.payment_status, "tx_id": payment_tx["id"]}
 
+def _initial_payout_status(payout_mode: str) -> str:
+    if payout_mode == "escrow":
+        return PAYOUT_HELD
+    if payout_mode == "stripe_connect":  # checkouts opened before escrow: already sent to the seller
+        return "transferred"
+    return "to_pay"
+
+
+async def _refund_late_payment(payment_tx: dict):
+    """The listing was sold to someone else while this payment was still open: give the money back."""
+    stripe.api_key = STRIPE_API_KEY
+    status = "refund_failed"
+    try:
+        pi = payment_tx.get("payment_intent_id") or await _payment_intent_for(payment_tx)
+        stripe.Refund.create(payment_intent=pi, metadata={"tx_id": payment_tx["id"], "reason": "listing_already_sold"},
+                             idempotency_key=f"late-refund-{payment_tx['id']}")
+        status = "refunded"
+    except Exception as e:
+        logger.error(f"Rimborso automatico fallito per {payment_tx['id']}: {e}")
+    await db.payment_transactions.update_one(
+        {"id": payment_tx["id"]},
+        {"$set": {"status": "conflict", "refund_status": status, "conflict_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    buyer = await db.users.find_one({"id": payment_tx["buyer_id"]}, {"_id": 0, "email": 1, "name": 1})
+    if buyer:
+        send_email(buyer["email"], "Acquisto non completato: rimborso in corso",
+                   f"<p>Ciao {esc(buyer.get('name'))},</p><p>\"{esc(payment_tx['listing_title'])}\" è stato venduto "
+                   f"a un altro utente mentre completavi il pagamento. Ti rimborsiamo l'intero importo sulla carta "
+                   f"usata: di solito arriva in 5-10 giorni lavorativi.</p>")
+    if status == "refund_failed":
+        send_email(SUPPORT_EMAIL, "Rimborso automatico fallito",
+                   f"<p>Pagamento {esc(payment_tx['id'])} per \"{esc(payment_tx['listing_title'])}\" da rimborsare "
+                   f"a mano: l'annuncio era già venduto.</p>")
+
+
 async def _complete_purchase(payment_tx: dict):
     """Complete the purchase after successful payment: mark listing as sold, create transaction, create chat."""
     existing_tx = await db.transactions.find_one({"payment_tx_id": payment_tx["id"]})
     if existing_tx:
         return
 
-    await db.listings.update_one(
-        {"id": payment_tx["listing_id"]},
-        {"$set": {"status": "sold", "sold_at": datetime.now(timezone.utc).isoformat()},
+    # Mark sold only if the listing is still reserved for this payment, or back on sale after the
+    # reservation expired. If someone else reserved or bought it meanwhile, refund this payment.
+    now_iso = datetime.now(timezone.utc).isoformat()
+    sold = await db.listings.update_one(
+        {"id": payment_tx["listing_id"], "$or": [
+            {"status": "reserved", "reserved_session_id": payment_tx["session_id"]},
+            {"status": "active"},
+        ]},
+        {"$set": {"status": "sold", "sold_at": now_iso, "sold_to": payment_tx["buyer_id"]},
          "$unset": {"reserved_by": "", "reserved_until": "", "reserved_session_id": ""}},
     )
+    if sold.modified_count != 1:
+        listing = await db.listings.find_one({"id": payment_tx["listing_id"]}, {"_id": 0, "sold_to": 1})
+        if not (listing and listing.get("sold_to") == payment_tx["buyer_id"]):
+            await _refund_late_payment(payment_tx)
+            return
 
+    payout_mode = payment_tx.get("payout_mode", "manual")
     tx_id = str(uuid.uuid4())
     transaction = {
         "id": tx_id,
         "payment_tx_id": payment_tx["id"],
+        "session_id": payment_tx["session_id"],
+        "payment_intent_id": payment_tx.get("payment_intent_id"),
         "listing_id": payment_tx["listing_id"],
         "listing_title": payment_tx["listing_title"],
         "listing_image": payment_tx.get("listing_image", ""),
@@ -1181,23 +1276,36 @@ async def _complete_purchase(payment_tx: dict):
         "buyer_name": payment_tx["buyer_name"],
         "seller_id": payment_tx["seller_id"],
         "seller_name": payment_tx.get("seller_name", ""),
+        "seller_stripe_account": payment_tx.get("seller_stripe_account"),
         "price": payment_tx["price"],
         "commission": payment_tx["commission"],
         "total": payment_tx["total"],
         "seller_net": payment_tx.get("seller_net", round(payment_tx["price"] - payment_tx["commission"], 2)),
-        "payout_mode": payment_tx.get("payout_mode", "manual"),
-        "payout_status": "transferred" if payment_tx.get("payout_mode") == "stripe_connect" else "to_pay",
+        "payout_mode": payout_mode,
+        "payout_status": _initial_payout_status(payout_mode),
         "status": "completed",
-        "created_at": datetime.now(timezone.utc).isoformat()
+        "created_at": now_iso
     }
     try:
         await db.transactions.insert_one(transaction)
     except DuplicateKeyError:
         return  # Another request completed this purchase at the same time
 
-    chat_id = str(uuid.uuid4())
+    system_text = (f"Acquisto completato! Organizzatevi per il ritiro di \"{payment_tx['listing_title']}\". "
+                   f"Il pagamento resta custodito da Second Chance Market: il venditore lo riceve dopo la consegna.")
+    await _attach_sale_chat(payment_tx, tx_id, system_text)
+
+
+async def _attach_sale_chat(payment_tx: dict, tx_id: str, system_text: str):
+    message = {
+        "id": str(uuid.uuid4()),
+        "sender_id": "system",
+        "sender_name": "Second Chance Market",
+        "text": system_text,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
     chat = {
-        "id": chat_id,
+        "id": str(uuid.uuid4()),
         "transaction_id": tx_id,
         "listing_id": payment_tx["listing_id"],
         "listing_title": payment_tx["listing_title"],
@@ -1206,16 +1314,11 @@ async def _complete_purchase(payment_tx: dict):
         "buyer_name": payment_tx["buyer_name"],
         "seller_id": payment_tx["seller_id"],
         "seller_name": payment_tx.get("seller_name", ""),
-        "messages": [{
-            "id": str(uuid.uuid4()),
-            "sender_id": "system",
-            "sender_name": "Second Chance Market",
-            "text": f"Acquisto completato! Organizzatevi per il ritiro di \"{payment_tx['listing_title']}\".",
-            "created_at": datetime.now(timezone.utc).isoformat()
-        }],
+        "messages": [message],
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     await db.chats.insert_one(chat)
+
 
 @api_router.post("/webhook/stripe")
 async def stripe_webhook(request: Request):
@@ -1228,10 +1331,17 @@ async def stripe_webhook(request: Request):
         logger.error("Webhook Stripe rifiutato: STRIPE_WEBHOOK_SECRET non impostato")
         raise HTTPException(status_code=503, detail="Webhook non configurato")
 
-    try:
-        event = stripe.Webhook.construct_event(body, signature, STRIPE_WEBHOOK_SECRET)
-    except Exception as e:
-        logger.warning(f"Webhook Stripe con firma non valida: {e}")
+    event = None
+    for secret in (STRIPE_WEBHOOK_SECRET, STRIPE_CONNECT_WEBHOOK_SECRET):
+        if not secret:
+            continue
+        try:
+            event = stripe.Webhook.construct_event(body, signature, secret)
+            break
+        except Exception as e:
+            last_error = e
+    if event is None:
+        logger.warning(f"Webhook Stripe con firma non valida: {last_error}")
         raise HTTPException(status_code=400, detail="Firma non valida")
 
     event_type = event["type"]
@@ -1243,6 +1353,24 @@ async def stripe_webhook(request: Request):
             "stripe_payouts_enabled": bool(acct.get("payouts_enabled")),
             "stripe_details_submitted": bool(acct.get("details_submitted")),
         }})
+        return {"status": "ok"}
+    if event_type == "charge.dispute.created":
+        # Card chargeback: freeze the payout and tell the staff (Stripe debits SCM, not the seller).
+        dispute = session
+        pi = dispute.get("payment_intent")
+        tx = await db.transactions.find_one({"payment_intent_id": pi}, {"_id": 0}) if pi else None
+        if tx:
+            await db.transactions.update_one(
+                {"id": tx["id"], "payout_status": {"$in": [PAYOUT_HELD, PAYOUT_HANDED_OVER]}},
+                {"$set": {"payout_status": PAYOUT_DISPUTED, "dispute": {
+                    "reason": "Contestazione bancaria (chargeback)", "description": dispute.get("reason", ""),
+                    "opened_by": "card_issuer", "opened_at": datetime.now(timezone.utc).isoformat(),
+                    "status": "open", "stripe_dispute_id": dispute.get("id")}},
+                 "$unset": {"auto_release_at": ""}},
+            )
+        send_email(SUPPORT_EMAIL, "Chargeback ricevuto su Stripe",
+                   f"<p>Dispute {esc(dispute.get('id'))} — importo {(dispute.get('amount') or 0) / 100:.2f} € — "
+                   f"vendita {esc(tx['id'] if tx else 'non trovata')}. Rispondi dalla dashboard Stripe.</p>")
         return {"status": "ok"}
     if event_type not in ("checkout.session.completed", "checkout.session.async_payment_succeeded",
                           "checkout.session.expired"):
@@ -1257,7 +1385,7 @@ async def stripe_webhook(request: Request):
         if event_type == "checkout.session.expired":
             await _expire_payment(payment_tx)
         elif session.get("payment_status") == "paid":
-            await _mark_paid_and_complete(payment_tx)
+            await _mark_paid_and_complete(payment_tx, session.get("payment_intent"))
         return {"status": "ok"}
 
     # Valuation service
@@ -1265,6 +1393,224 @@ async def stripe_webhook(request: Request):
     if valuation_id and event_type != "checkout.session.expired" and session.get("payment_status") == "paid":
         await _activate_valuation(valuation_id, session_id)
     return {"status": "ok"}
+
+# --- Escrow: handover, release to the seller, disputes ---
+async def _payment_intent_for(tx: dict) -> str:
+    """PaymentIntent id of a sale, from the stored value or from its Checkout Session."""
+    if tx.get("payment_intent_id"):
+        return tx["payment_intent_id"]
+    session_id = tx.get("session_id")
+    if not session_id and tx.get("payment_tx_id"):
+        ptx = await db.payment_transactions.find_one({"id": tx["payment_tx_id"]}, {"_id": 0, "session_id": 1})
+        session_id = ptx and ptx.get("session_id")
+    if not session_id:
+        raise RuntimeError("Sessione di pagamento non trovata")
+    stripe.api_key = STRIPE_API_KEY
+    session = stripe.checkout.Session.retrieve(session_id)
+    pi = session.payment_intent if isinstance(session.payment_intent, str) else session.payment_intent.id
+    for coll in (db.transactions, db.payment_transactions):
+        await coll.update_one({"id": tx["id"]}, {"$set": {"payment_intent_id": pi}})
+    return pi
+
+
+async def _charge_for(tx: dict) -> str:
+    stripe.api_key = STRIPE_API_KEY
+    pi = stripe.PaymentIntent.retrieve(await _payment_intent_for(tx))
+    charge = pi.latest_charge if isinstance(pi.latest_charge, str) else pi.latest_charge.id
+    if not charge:
+        raise RuntimeError("Addebito non trovato")
+    return charge
+
+
+async def _release_payout(tx: dict, allowed=(PAYOUT_HANDED_OVER,), by: str = "auto") -> dict:
+    """Transfer seller_net to the seller's Stripe account. Safe to call twice: the state is
+    claimed atomically and Stripe gets an idempotency key."""
+    claimed = await db.transactions.find_one_and_update(
+        {"id": tx["id"], "payout_status": {"$in": list(allowed)}},
+        {"$set": {"payout_status": PAYOUT_RELEASING, "payout_previous_status": tx.get("payout_status")}},
+        projection={"_id": 0},
+    )
+    if not claimed:
+        return await db.transactions.find_one({"id": tx["id"]}, {"_id": 0})
+    previous = claimed.get("payout_previous_status") or PAYOUT_HELD
+    stripe.api_key = STRIPE_API_KEY
+    try:
+        destination = claimed.get("seller_stripe_account")
+        if not destination:
+            seller = await db.users.find_one({"id": claimed["seller_id"]}, {"_id": 0, "stripe_account_id": 1})
+            destination = seller and seller.get("stripe_account_id")
+        if not destination:
+            raise RuntimeError("Il venditore non ha un account Stripe")
+        transfer = stripe.Transfer.create(
+            amount=int(round(claimed["seller_net"] * 100)),
+            currency="eur",
+            destination=destination,
+            source_transaction=await _charge_for(claimed),
+            transfer_group=claimed["payment_tx_id"],
+            metadata={"transaction_id": claimed["id"], "listing_id": claimed["listing_id"]},
+            idempotency_key=f"release-{claimed['id']}",
+        )
+    except Exception as e:
+        logger.error(f"Trasferimento al venditore fallito per {claimed['id']}: {e}")
+        await db.transactions.update_one(
+            {"id": claimed["id"], "payout_status": PAYOUT_RELEASING},
+            {"$set": {"payout_status": previous, "payout_error": str(e)[:300],
+                      "payout_error_at": datetime.now(timezone.utc).isoformat()}},
+        )
+        return await db.transactions.find_one({"id": claimed["id"]}, {"_id": 0})
+    now_iso = datetime.now(timezone.utc).isoformat()
+    await db.transactions.update_one(
+        {"id": claimed["id"]},
+        {"$set": {"payout_status": PAYOUT_RELEASED, "transfer_id": transfer.id, "released_at": now_iso,
+                  "released_by": by},
+         "$unset": {"payout_error": "", "payout_error_at": "", "auto_release_at": ""}},
+    )
+    seller = await db.users.find_one({"id": claimed["seller_id"]}, {"_id": 0, "email": 1, "name": 1})
+    if seller:
+        send_email(seller["email"], f"Pagamento sbloccato: {claimed['listing_title']}",
+                   f"<p>Ciao {esc(seller.get('name'))},</p><p>Abbiamo trasferito {claimed['seller_net']:.2f} € per "
+                   f"\"{esc(claimed['listing_title'])}\" sul tuo account Stripe. Arriveranno sul tuo conto "
+                   f"con il prossimo bonifico di Stripe.</p>")
+    await _post_system_message(claimed["id"], "Pagamento sbloccato: il venditore ha ricevuto il denaro. Grazie!")
+    return await db.transactions.find_one({"id": claimed["id"]}, {"_id": 0})
+
+
+async def release_due_payouts():
+    """Release every sale whose buyer did not confirm nor dispute within AUTO_RELEASE_DAYS."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    due = await db.transactions.find(
+        {"payout_status": PAYOUT_HANDED_OVER, "auto_release_at": {"$lte": now_iso}}, {"_id": 0}
+    ).to_list(200)
+    for tx in due:
+        await _release_payout(tx, by="auto")
+    return len(due)
+
+
+async def _payout_loop():
+    while True:
+        try:
+            await release_due_payouts()
+        except Exception as e:
+            logger.error(f"Rilascio automatico pagamenti fallito: {e}")
+        await asyncio.sleep(600)
+
+
+async def _post_system_message(transaction_id: str, text: str):
+    await db.chats.update_one({"transaction_id": transaction_id}, {"$push": {"messages": {
+        "id": str(uuid.uuid4()), "sender_id": "system", "sender_name": "Second Chance Market",
+        "text": text, "created_at": datetime.now(timezone.utc).isoformat()}}})
+
+
+async def _get_party_transaction(transaction_id: str, user: dict) -> dict:
+    tx = await db.transactions.find_one({"id": transaction_id}, {"_id": 0})
+    if not tx or user["id"] not in (tx["buyer_id"], tx["seller_id"]):
+        raise HTTPException(status_code=404, detail="Vendita non trovata")
+    return tx
+
+
+def _public_transaction(tx: dict, user: dict) -> dict:
+    role = "buyer" if user["id"] == tx["buyer_id"] else "seller"
+    status = tx.get("payout_status")
+    return {
+        **{k: v for k, v in tx.items() if k not in ("payment_intent_id", "seller_stripe_account", "transfer_id",
+                                                     "payout_error", "payout_previous_status", "session_id")},
+        "role": role,
+        "can_hand_over": role == "seller" and status == PAYOUT_HELD,
+        "can_confirm": role == "buyer" and status in (PAYOUT_HELD, PAYOUT_HANDED_OVER),
+        "can_dispute": role == "buyer" and status in (PAYOUT_HELD, PAYOUT_HANDED_OVER),
+        "auto_release_days": AUTO_RELEASE_DAYS,
+    }
+
+
+class DisputeCreate(BaseModel):
+    reason: str
+    description: str = ""
+
+
+@api_router.get("/transactions/{transaction_id}")
+async def get_transaction(transaction_id: str, user=Depends(get_current_user)):
+    return _public_transaction(await _get_party_transaction(transaction_id, user), user)
+
+
+@api_router.post("/transactions/{transaction_id}/handover")
+async def hand_over(transaction_id: str, user=Depends(get_current_user)):
+    """Seller: the item has been handed over. The buyer then has AUTO_RELEASE_DAYS to confirm or dispute."""
+    tx = await _get_party_transaction(transaction_id, user)
+    if user["id"] != tx["seller_id"]:
+        raise HTTPException(status_code=403, detail="Solo il venditore può segnare la consegna")
+    release_at = datetime.now(timezone.utc) + timedelta(days=AUTO_RELEASE_DAYS)
+    result = await db.transactions.update_one(
+        {"id": transaction_id, "payout_status": PAYOUT_HELD},
+        {"$set": {"payout_status": PAYOUT_HANDED_OVER, "handed_over_at": datetime.now(timezone.utc).isoformat(),
+                  "auto_release_at": release_at.isoformat()}},
+    )
+    if result.modified_count != 1:
+        raise HTTPException(status_code=400, detail="Questa vendita non è in attesa di consegna")
+    await _post_system_message(transaction_id,
+        f"Il venditore ha segnato l'oggetto come consegnato. Acquirente: conferma il ritiro, oppure apri una "
+        f"contestazione se c'è un problema. Senza risposta il pagamento si sblocca da solo tra {AUTO_RELEASE_DAYS} giorni.")
+    buyer = await db.users.find_one({"id": tx["buyer_id"]}, {"_id": 0, "email": 1, "name": 1})
+    if buyer:
+        send_email(buyer["email"], f"Hai ritirato \"{tx['listing_title']}\"?",
+                   f"<p>Ciao {esc(buyer.get('name'))},</p><p>Il venditore dice di averti consegnato "
+                   f"\"{esc(tx['listing_title'])}\". Apri la chat nell'app per confermare il ritiro o segnalare un "
+                   f"problema. Senza risposta il pagamento al venditore si sblocca tra {AUTO_RELEASE_DAYS} giorni.</p>")
+    return _public_transaction(await db.transactions.find_one({"id": transaction_id}, {"_id": 0}), user)
+
+
+@api_router.post("/transactions/{transaction_id}/confirm")
+async def confirm_pickup(transaction_id: str, user=Depends(get_current_user)):
+    """Buyer: item received and as described. The money goes to the seller now."""
+    tx = await _get_party_transaction(transaction_id, user)
+    if user["id"] != tx["buyer_id"]:
+        raise HTTPException(status_code=403, detail="Solo l'acquirente può confermare il ritiro")
+    if tx.get("payout_status") not in (PAYOUT_HELD, PAYOUT_HANDED_OVER):
+        raise HTTPException(status_code=400, detail="Questa vendita non è in attesa di conferma")
+    await db.transactions.update_one({"id": transaction_id}, {"$set": {"confirmed_at": datetime.now(timezone.utc).isoformat()}})
+    updated = await _release_payout(tx, allowed=(PAYOUT_HELD, PAYOUT_HANDED_OVER), by="buyer")
+    if updated.get("payout_status") != PAYOUT_RELEASED:
+        # Transfer failed (Stripe down, seller account restricted): retried by the automatic release.
+        await db.transactions.update_one(
+            {"id": transaction_id, "payout_status": {"$in": [PAYOUT_HELD, PAYOUT_HANDED_OVER]}},
+            {"$set": {"payout_status": PAYOUT_HANDED_OVER, "auto_release_at": datetime.now(timezone.utc).isoformat()}},
+        )
+        updated = await db.transactions.find_one({"id": transaction_id}, {"_id": 0})
+    return _public_transaction(updated, user)
+
+
+@api_router.post("/transactions/{transaction_id}/dispute")
+async def open_dispute(transaction_id: str, data: DisputeCreate, user=Depends(get_current_user)):
+    """Buyer: something is wrong. The payment is frozen until an admin decides."""
+    tx = await _get_party_transaction(transaction_id, user)
+    if user["id"] != tx["buyer_id"]:
+        raise HTTPException(status_code=403, detail="Solo l'acquirente può aprire una contestazione")
+    reason = data.reason.strip()[:200]
+    if not reason:
+        raise HTTPException(status_code=400, detail="Indica il motivo della contestazione")
+    result = await db.transactions.update_one(
+        {"id": transaction_id, "payout_status": {"$in": [PAYOUT_HELD, PAYOUT_HANDED_OVER]}},
+        {"$set": {"payout_status": PAYOUT_DISPUTED, "dispute": {
+            "reason": reason, "description": data.description.strip()[:2000], "opened_by": user["id"],
+            "opened_at": datetime.now(timezone.utc).isoformat(), "status": "open"}},
+         "$unset": {"auto_release_at": ""}},
+    )
+    if result.modified_count != 1:
+        raise HTTPException(status_code=400, detail="Non puoi più contestare questa vendita: il pagamento è già stato sbloccato")
+    await _post_system_message(transaction_id,
+        "L'acquirente ha aperto una contestazione. Il pagamento resta bloccato: lo staff di Second Chance Market "
+        "vi contatterà per risolvere.")
+    send_email(SUPPORT_EMAIL, f"Contestazione aperta: {tx['listing_title']}",
+               f"<p>Vendita {esc(transaction_id)} — {esc(tx['listing_title'])} ({tx['price']:.2f} €)</p>"
+               f"<p>Acquirente: {esc(tx['buyer_name'])} — Venditore: {esc(tx['seller_name'])}</p>"
+               f"<p>Motivo: {esc(reason)}</p><p>{esc(data.description)}</p>")
+    seller = await db.users.find_one({"id": tx["seller_id"]}, {"_id": 0, "email": 1, "name": 1})
+    if seller:
+        send_email(seller["email"], f"Contestazione su \"{tx['listing_title']}\"",
+                   f"<p>Ciao {esc(seller.get('name'))},</p><p>L'acquirente ha segnalato un problema con "
+                   f"\"{esc(tx['listing_title'])}\". Il pagamento resta in sospeso finché lo staff non verifica: "
+                   f"ti contatteremo a breve.</p>")
+    return _public_transaction(await db.transactions.find_one({"id": transaction_id}, {"_id": 0}), user)
+
 
 # --- Stripe Connect (seller payouts) ---
 async def _refresh_connect_status(user_id: str, account_id: str) -> dict:
@@ -1361,13 +1707,17 @@ async def my_earnings(user=Depends(get_current_user)):
             "transaction_id": t["id"], "listing_title": t.get("listing_title", ""),
             "price": t.get("price", 0), "commission": commission, "seller_net": net,
             "payout_mode": t.get("payout_mode", "manual"), "payout_status": t.get("payout_status", "to_pay"),
+            "auto_release_at": t.get("auto_release_at"),
             "created_at": t.get("created_at", ""),
         })
+    counted = [i for i in items if i["payout_status"] != PAYOUT_REFUNDED]
     return {
         "commission_rate": COMMISSION_RATE,
-        "total_sales": round(sum(i["price"] for i in items), 2),
-        "total_commission": round(sum(i["commission"] for i in items), 2),
-        "total_net": round(sum(i["seller_net"] for i in items), 2),
+        "auto_release_days": AUTO_RELEASE_DAYS,
+        "total_sales": round(sum(i["price"] for i in counted), 2),
+        "total_commission": round(sum(i["commission"] for i in counted), 2),
+        "total_net": round(sum(i["seller_net"] for i in counted), 2),
+        "pending": round(sum(i["seller_net"] for i in items if i["payout_status"] in PAYOUT_OPEN_STATES), 2),
         "to_pay": round(sum(i["seller_net"] for i in items if i["payout_status"] == "to_pay"), 2),
         "sales": items,
     }
@@ -1402,7 +1752,7 @@ async def get_transactions(user=Depends(get_current_user)):
         {"$or": [{"buyer_id": user["id"]}, {"seller_id": user["id"]}]},
         {"_id": 0}
     ).sort("created_at", -1).to_list(100)
-    return txs
+    return [_public_transaction(t, user) for t in txs]
 
 # --- Admin Routes ---
 
@@ -1416,7 +1766,8 @@ async def get_admin_user(credentials: HTTPAuthorizationCredentials = Depends(sec
 async def admin_get_users(user=Depends(get_admin_user)):
     users = await db.users.find(
         {},
-        {"_id": 0, "password_hash": 0}
+        {"_id": 0, "password_hash": 0, "email_verification_token": 0, "password_reset_token": 0,
+         "avatar": 0, "push_tokens": 0}
     ).sort("created_at", -1).to_list(500)
     for u in users:
         u["listings_count"] = await db.listings.count_documents({"seller_id": u["id"]})
@@ -1430,6 +1781,10 @@ async def admin_delete_user(user_id: str, user=Depends(get_admin_user)):
         raise HTTPException(status_code=404, detail="Utente non trovato")
     if target.get("role") == "admin":
         raise HTTPException(status_code=400, detail="Non puoi eliminare un admin")
+    if await db.transactions.find_one({"$or": [{"buyer_id": user_id}, {"seller_id": user_id}],
+                                       "payout_status": {"$in": PAYOUT_OPEN_STATES}}):
+        raise HTTPException(status_code=400, detail="L'utente ha vendite con pagamento in custodia: "
+                                                    "sbloccale o rimborsale prima di eliminarlo")
     
     await db.users.delete_one({"id": user_id})
     await db.listings.update_many({"seller_id": user_id}, {"$set": {"status": "removed"}})
@@ -1457,6 +1812,111 @@ async def admin_delete_listing(listing_id: str, user=Depends(get_admin_user)):
     logger.info(f"Admin deleted listing: {listing_id} - {listing.get('title')}")
     return {"message": f"Annuncio '{listing.get('title')}' eliminato"}
 
+class AdminRefund(BaseModel):
+    relist: bool = False   # put the listing back on sale (the seller still has the item)
+    note: str = ""
+
+
+class AdminNote(BaseModel):
+    note: str = ""
+
+
+@api_router.get("/admin/transactions")
+async def admin_transactions(payout_status: Optional[str] = None, user=Depends(get_admin_user)):
+    """Sales for the admin panel; filter by payout state (e.g. disputed)."""
+    query = {"payout_status": payout_status} if payout_status else {}
+    return await db.transactions.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
+
+
+@api_router.get("/admin/stats")
+async def admin_stats(user=Depends(get_admin_user)):
+    txs = await db.transactions.find({}, {"_id": 0, "price": 1, "commission": 1, "seller_net": 1,
+                                          "payout_status": 1, "created_at": 1}).to_list(100000)
+    valid = [t for t in txs if t.get("payout_status") != PAYOUT_REFUNDED]
+    since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    return {
+        "users": await db.users.count_documents({}),
+        "active_listings": await db.listings.count_documents({"status": "active"}),
+        "sales": len(valid),
+        "sales_30d": len([t for t in valid if t.get("created_at", "") >= since]),
+        "gmv": round(sum(t.get("price", 0) for t in valid), 2),
+        "commission": round(sum(t.get("commission", 0) for t in valid), 2),
+        "held": round(sum(t.get("seller_net", 0) for t in txs if t.get("payout_status") in PAYOUT_OPEN_STATES), 2),
+        "disputes_open": len([t for t in txs if t.get("payout_status") == PAYOUT_DISPUTED]),
+        "refunded": len([t for t in txs if t.get("payout_status") == PAYOUT_REFUNDED]),
+        "reports_pending": await db.reports.count_documents({"status": "pending"}),
+        "valuations_open": await db.valuations.count_documents({"status": "paid"}),
+        "payout_errors": await db.transactions.count_documents({"payout_error": {"$exists": True}}),
+    }
+
+
+@api_router.post("/admin/transactions/{transaction_id}/release")
+async def admin_release(transaction_id: str, data: AdminNote, user=Depends(get_admin_user)):
+    """Admin: pay the seller now (also to close a dispute in the seller's favour)."""
+    tx = await db.transactions.find_one({"id": transaction_id}, {"_id": 0})
+    if not tx:
+        raise HTTPException(status_code=404, detail="Vendita non trovata")
+    if tx.get("payout_status") not in (PAYOUT_HELD, PAYOUT_HANDED_OVER, PAYOUT_DISPUTED):
+        raise HTTPException(status_code=400, detail="Questa vendita non ha un pagamento in custodia")
+    updated = await _release_payout(tx, allowed=(PAYOUT_HELD, PAYOUT_HANDED_OVER, PAYOUT_DISPUTED), by=user["id"])
+    if updated.get("payout_status") != PAYOUT_RELEASED:
+        raise HTTPException(status_code=502, detail=f"Trasferimento non riuscito: {updated.get('payout_error', 'errore Stripe')}")
+    if tx.get("dispute"):
+        await db.transactions.update_one({"id": transaction_id}, {"$set": {
+            "dispute.status": "closed", "dispute.outcome": "released", "dispute.note": data.note[:1000],
+            "dispute.closed_at": datetime.now(timezone.utc).isoformat()}})
+    return await db.transactions.find_one({"id": transaction_id}, {"_id": 0})
+
+
+@api_router.post("/admin/transactions/{transaction_id}/refund")
+async def admin_refund(transaction_id: str, data: AdminRefund, user=Depends(get_admin_user)):
+    """Admin: give the buyer all the money back. If it was already released, the transfer
+    to the seller is reversed first (possible only if their Stripe balance covers it)."""
+    tx = await db.transactions.find_one({"id": transaction_id}, {"_id": 0})
+    if not tx:
+        raise HTTPException(status_code=404, detail="Vendita non trovata")
+    allowed = [PAYOUT_HELD, PAYOUT_HANDED_OVER, PAYOUT_DISPUTED, PAYOUT_RELEASED]
+    claimed = await db.transactions.find_one_and_update(
+        {"id": transaction_id, "payout_status": {"$in": allowed}},
+        {"$set": {"payout_status": "refunding", "payout_previous_status": tx.get("payout_status")}},
+        projection={"_id": 0},
+    )
+    if not claimed:
+        raise HTTPException(status_code=400, detail="Questa vendita non si può rimborsare da qui "
+                                                    f"(stato: {tx.get('payout_status')})")
+    stripe.api_key = STRIPE_API_KEY
+    try:
+        if tx.get("payout_status") == PAYOUT_RELEASED and tx.get("transfer_id"):
+            stripe.Transfer.create_reversal(tx["transfer_id"], idempotency_key=f"reverse-{transaction_id}")
+        refund = stripe.Refund.create(payment_intent=await _payment_intent_for(tx),
+                                      metadata={"transaction_id": transaction_id},
+                                      idempotency_key=f"refund-{transaction_id}")
+    except Exception as e:
+        logger.error(f"Rimborso fallito per {transaction_id}: {e}")
+        await db.transactions.update_one({"id": transaction_id, "payout_status": "refunding"},
+                                         {"$set": {"payout_status": tx.get("payout_status")}})
+        raise HTTPException(status_code=502, detail=f"Rimborso non riuscito: {str(e)[:200]}")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    update = {"payout_status": PAYOUT_REFUNDED, "refund_id": refund.id, "refunded_at": now_iso,
+              "refunded_by": user["id"]}
+    if tx.get("dispute"):
+        update.update({"dispute.status": "closed", "dispute.outcome": "refunded",
+                       "dispute.note": data.note[:1000], "dispute.closed_at": now_iso})
+    await db.transactions.update_one({"id": transaction_id}, {"$set": update, "$unset": {"auto_release_at": ""}})
+    if data.relist:
+        await db.listings.update_one({"id": tx["listing_id"], "status": "sold"},
+                                     {"$set": {"status": "active"}, "$unset": {"sold_at": "", "sold_to": ""}})
+    await _post_system_message(transaction_id, "Lo staff ha rimborsato l'acquirente: la vendita è annullata.")
+    for uid in (tx["buyer_id"], tx["seller_id"]):
+        u = await db.users.find_one({"id": uid}, {"_id": 0, "email": 1, "name": 1})
+        if u:
+            send_email(u["email"], f"Vendita annullata: {tx['listing_title']}",
+                       f"<p>Ciao {esc(u.get('name'))},</p><p>La vendita di \"{esc(tx['listing_title'])}\" è stata "
+                       f"annullata dallo staff e l'acquirente è stato rimborsato ({tx['total']:.2f} €).</p>"
+                       + (f"<p>Nota dello staff: {esc(data.note)}</p>" if data.note else ""))
+    return await db.transactions.find_one({"id": transaction_id}, {"_id": 0})
+
+
 # /admin/seed was removed: it was public and created an admin with a fixed password.
 # To make someone admin, set role "admin" on their user directly in MongoDB.
 
@@ -1476,6 +1936,9 @@ async def get_chat(chat_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="Chat non trovata")
     if user["id"] not in [chat["buyer_id"], chat["seller_id"]]:
         raise HTTPException(status_code=403, detail="Non autorizzato")
+    if chat.get("transaction_id"):
+        tx = await db.transactions.find_one({"id": chat["transaction_id"]}, {"_id": 0})
+        chat["transaction"] = _public_transaction(tx, user) if tx else None
     return chat
 
 @api_router.post("/chats/{chat_id}/messages")
@@ -1872,7 +2335,7 @@ async def serve_admin_panel():
             content=f.read(),
             headers={
                 "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                                           "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                                           "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; "
                                            "connect-src 'self'; frame-ancestors 'none'",
                 "X-Frame-Options": "DENY",
             },
@@ -1942,6 +2405,16 @@ async def connect_refresh_page():
                         "secondchancemarket://profile")
 
 
+@app.get("/verify-email", response_class=HTMLResponse)
+async def verify_email_page(token: str = ""):
+    try:
+        await verify_email(token)
+    except HTTPException as e:
+        return _return_page("Verifica non riuscita", e.detail, "secondchancemarket://profile")
+    return _return_page("Email verificata", "Grazie! Il tuo indirizzo email è confermato. Puoi tornare all'app.",
+                        "secondchancemarket://profile")
+
+
 @app.get("/")
 async def root():
     return {"status": "ok", "service": "Second Chance Market API"}
@@ -1957,6 +2430,8 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def startup():
+    if os.environ.get("DISABLE_BACKGROUND_JOBS") != "1":
+        app.state.payout_task = asyncio.create_task(_payout_loop())
     # Index creation must never stop the API from starting (e.g. MongoDB slow or paused).
     try:
         await _create_indexes()
