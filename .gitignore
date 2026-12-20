@@ -38,3 +38,6 @@ yarn-error.*
 
 app-example
 google-service-account.json
+
+# Metro cache (local only)
+.metro-cache/

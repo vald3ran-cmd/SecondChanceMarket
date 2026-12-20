@@ -100,20 +100,39 @@ export const api = {
   deleteListing: (id: string) =>
     request(`/listings/${id}`, { method: 'DELETE' }),
 
-  // Stripe Checkout
-  createCheckout: (listing_id: string, origin_url: string) =>
-    request('/checkout/create', { method: 'POST', body: JSON.stringify({ listing_id, origin_url }) }),
+  // Stripe Checkout (offer_id: pay the price of an accepted offer)
+  createCheckout: (listing_id: string, offer_id?: string) =>
+    request('/checkout/create', { method: 'POST', body: JSON.stringify({ listing_id, offer_id }) }),
   checkPaymentStatus: (session_id: string) =>
     request(`/checkout/status/${session_id}`),
 
-  // Transactions
+  // Transactions (payment held by SCM until the handover)
   getTransactions: () => request('/transactions'),
+  getTransaction: (id: string) => request(`/transactions/${id}`),
+  handOver: (id: string) => request(`/transactions/${id}/handover`, { method: 'POST' }),
+  confirmPickup: (id: string) => request(`/transactions/${id}/confirm`, { method: 'POST' }),
+  openDispute: (id: string, reason: string, description: string) =>
+    request(`/transactions/${id}/dispute`, { method: 'POST', body: JSON.stringify({ reason, description }) }),
 
   // Chats
   getChats: () => request('/chats'),
   getChat: (id: string) => request(`/chats/${id}`),
+  openListingChat: (listingId: string) => request(`/listings/${listingId}/chat`, { method: 'POST' }),
   sendMessage: (chatId: string, text: string) =>
     request(`/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+
+  // Offers
+  makeOffer: (listingId: string, amount: number) =>
+    request(`/listings/${listingId}/offers`, { method: 'POST', body: JSON.stringify({ amount }) }),
+  acceptOffer: (offerId: string) => request(`/offers/${offerId}/accept`, { method: 'POST' }),
+  rejectOffer: (offerId: string) => request(`/offers/${offerId}/reject`, { method: 'POST' }),
+  withdrawOffer: (offerId: string) => request(`/offers/${offerId}/withdraw`, { method: 'POST' }),
+
+  // Push notifications
+  registerPushToken: (token: string) =>
+    request('/users/push-token', { method: 'POST', body: JSON.stringify({ token }) }),
+  removePushToken: (token: string) =>
+    request('/users/push-token', { method: 'DELETE', body: JSON.stringify({ token }) }),
 
   // Categories
   getCategories: () => request('/categories'),

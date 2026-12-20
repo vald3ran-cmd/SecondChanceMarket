@@ -55,6 +55,25 @@ export default function CreateScreen() {
     );
   }
 
+  // Selling requires Stripe Connect: the money goes straight to the seller's Stripe account.
+  if (!user.payouts_ready) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <ScreenBackground />
+        <View style={styles.loginRequired}>
+          <Package size={64} color={COLORS.text.muted} strokeWidth={1} />
+          <Text style={styles.loginTitle}>Attiva gli incassi per vendere</Text>
+          <Text style={styles.loginSubtitle}>
+            Per ricevere i soldi delle vendite serve un conto Stripe con il tuo IBAN. Ci vogliono pochi minuti e si fa una volta sola.
+          </Text>
+          <TouchableOpacity testID="go-earnings-btn" style={styles.loginBtn} onPress={() => router.push('/earnings')}>
+            <Text style={styles.loginBtnText}>Attiva gli incassi</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   async function pickImage() {
     // Mostra opzioni: Fotocamera o Libreria
     if (Platform.OS === 'ios') {
@@ -97,7 +116,7 @@ export default function CreateScreen() {
       base64: true,
     });
     if (!result.canceled && result.assets[0].base64) {
-      setImages(prev => [...prev, `data:image/jpeg;base64,${result.assets[0].base64}`]);
+      setImages(prev => [...prev, `data:image/jpeg;base64,${result.assets[0].base64}`].slice(0, 5));
     }
   }
 
@@ -114,7 +133,7 @@ export default function CreateScreen() {
       base64: true,
     });
     if (!result.canceled && result.assets[0].base64) {
-      setImages(prev => [...prev, `data:image/jpeg;base64,${result.assets[0].base64}`]);
+      setImages(prev => [...prev, `data:image/jpeg;base64,${result.assets[0].base64}`].slice(0, 5));
     }
   }
 

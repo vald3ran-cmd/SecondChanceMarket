@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator
+  View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Image, RefreshControl
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { MessageCircle, ChevronRight } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
@@ -18,7 +18,10 @@ type Chat = {
   buyer_name: string;
   seller_id: string;
   seller_name: string;
-  messages: { text: string; sender_name: string; created_at: string }[];
+  listing_image?: string;
+  transaction_id?: string | null;
+  unread?: boolean;
+  messages: { text: string; sender_id: string; sender_name: string; created_at: string }[];
   created_at: string;
 };
 
@@ -39,7 +42,17 @@ export default function ChatsScreen() {
     }
   }, []);
 
+  const [refreshing, setRefreshing] = useState(false);
+
   useEffect(() => { loadChats(); }, [loadChats]);
+  // Refresh when coming back from a chat (unread badges, new chats)
+  useFocusEffect(useCallback(() => { loadChats(); }, [loadChats]));
+
+  async function onRefresh() {
+    setRefreshing(true);
+    await loadChats();
+    setRefreshing(false);
+  }
 
   function renderChat({ item }: { item: Chat }) {
     const otherName = item.buyer_id === user?.id ? item.seller_name : item.buyer_name;
@@ -53,17 +66,22 @@ export default function ChatsScreen() {
         onPress={() => router.push(`/chat/${item.id}`)}
         activeOpacity={0.7}
       >
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{initial}</Text>
-        </View>
+        {item.listing_image ? (
+          <Image source={{ uri: item.listing_image }} style={styles.avatar} />
+        ) : (
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{initial}</Text>
+          </View>
+        )}
         <View style={styles.chatContent}>
           <View style={styles.chatHeader}>
-            <Text style={styles.chatName} numberOfLines={1}>{otherName}</Text>
+            <Text style={[styles.chatName, item.unread && { fontWeight: '800' }]} numberOfLines={1}>{otherName}</Text>
+            {item.unread && <View style={styles.unreadDot} />}
           </View>
           <Text style={styles.chatTitle} numberOfLines={1}>{item.listing_title}</Text>
           {lastMsg && (
-            <Text style={styles.chatLastMsg} numberOfLines={1}>
-              {lastMsg.sender_name}: {lastMsg.text}
+            <Text style={[styles.chatLastMsg, item.unread && { color: COLORS.text.primary }]} numberOfLines={1}>
+              {lastMsg.sender_id === user?.id ? 'Tu' : lastMsg.sender_name}: {lastMsg.text}
             </Text>
           )}
         </View>
@@ -78,7 +96,7 @@ export default function ChatsScreen() {
       <Watermark />
       <View style={styles.container}>
         <Text style={styles.pageTitle}>Chat</Text>
-        <Text style={styles.pageSubtitle}>Organizza ritiri e spedizioni</Text>
+        <Text style={styles.pageSubtitle}>Domande, offerte e ritiri</Text>
 
         {loading ? (
           <ActivityIndicator size="large" color={COLORS.brand.primary} style={{ marginTop: SPACING.xl }} />
@@ -89,11 +107,12 @@ export default function ChatsScreen() {
             keyExtractor={item => item.id}
             renderItem={renderChat}
             contentContainerStyle={styles.listContent}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.brand.primary} />}
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
                 <MessageCircle size={48} color={COLORS.text.muted} strokeWidth={1} />
                 <Text style={styles.emptyText}>Nessuna chat</Text>
-                <Text style={styles.emptySubtext}>Le chat si attivano dopo un acquisto</Text>
+                <Text style={styles.emptySubtext}>Scrivi a un venditore dalla pagina di un annuncio</Text>
               </View>
             }
           />
@@ -124,6 +143,7 @@ const styles = StyleSheet.create({
   chatContent: { flex: 1 },
   chatHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   chatName: { fontSize: 15, fontWeight: '600', color: COLORS.text.primary, flex: 1 },
+  unreadDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: COLORS.brand.secondary, marginLeft: SPACING.sm },
   chatTitle: { fontSize: 12, color: COLORS.brand.primary, marginTop: 2 },
   chatLastMsg: { fontSize: 13, color: COLORS.text.muted, marginTop: 2 },
   emptyContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: SPACING.xxl },

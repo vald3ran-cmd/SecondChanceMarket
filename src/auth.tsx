@@ -1,6 +1,17 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from './api';
+import { registerForPushNotifications, getSavedPushToken } from './notifications';
+
+// Tell the backend which phone to notify (no-op on simulators or without permission).
+async function syncPushToken() {
+  try {
+    const token = await registerForPushNotifications();
+    if (token) await api.registerPushToken(token);
+  } catch (e) {
+    console.log('Push token not registered:', e);
+  }
+}
 
 type User = {
   id: string;
@@ -18,6 +29,7 @@ type User = {
   email_verified?: boolean;
   rating_avg?: number;
   rating_count?: number;
+  payouts_ready?: boolean;
 };
 
 type AuthContextType = {
@@ -68,6 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const me = await api.getMe();
         setUser(me);
         setIsGuest(false);
+        syncPushToken();
       }
     } catch {
       await AsyncStorage.removeItem('token');
@@ -81,8 +94,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await AsyncStorage.setItem('token', res.token);
     await AsyncStorage.removeItem('guestMode');
     setToken(res.token);
-    setUser(res.user);
+    setUser(await api.getMe().catch(() => res.user));  // full profile (e.g. payouts_ready)
     setIsGuest(false);
+    syncPushToken();
   }
 
   async function register(data: {
@@ -110,11 +124,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await AsyncStorage.setItem('token', res.token);
     await AsyncStorage.removeItem('guestMode');
     setToken(res.token);
-    setUser(res.user);
+    setUser(await api.getMe().catch(() => res.user));
     setIsGuest(false);
+    syncPushToken();
   }
 
   async function logout() {
+    // This phone stops receiving the notifications of this account.
+    const pushToken = await getSavedPushToken();
+    if (pushToken) await api.removePushToken(pushToken).catch(() => {});
     await AsyncStorage.removeItem('token');
     await AsyncStorage.removeItem('guestMode');
     setToken(null);

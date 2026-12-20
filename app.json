@@ -2,7 +2,7 @@
   "expo": {
     "name": "Second Chance Market",
     "slug": "second-chance-market",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "secondchancemarket",
@@ -11,12 +11,11 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "store.secondchancemarket.app",
-      "buildNumber": "14",
+      "buildNumber": "15",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Scegli foto per il tuo profilo e annunci",
         "NSCameraUsageDescription": "Scatta foto per i tuoi annunci",
         "UIBackgroundModes": [
-          "remote-notification",
           "remote-notification"
         ],
         "ITSAppUsesNonExemptEncryption": false
@@ -24,7 +23,7 @@
     },
     "android": {
       "package": "store.secondchancemarket.app",
-      "versionCode": 12,
+      "versionCode": 13,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#2D5A3D"

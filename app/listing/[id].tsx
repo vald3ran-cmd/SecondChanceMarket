@@ -1,26 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert,
-  ActivityIndicator, Dimensions
+  ActivityIndicator, Dimensions, Image, Modal, TextInput, KeyboardAvoidingView, Platform
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  ArrowLeft, MapPin, Tag, Shield, ShoppingCart, Heart, Share2, Clock, CreditCard, Edit3
+  ArrowLeft, MapPin, Tag, Shield, Clock, CreditCard, Edit3, MessageCircle, HandCoins, X
 } from 'lucide-react-native';
-import * as WebBrowser from 'expo-web-browser';
 import { Watermark } from '../../src/components/Watermark';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
+import { payListing, euro } from '../../src/checkout';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../../src/theme';
 
-const BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL || '';
-
 const { width } = Dimensions.get('window');
+const COMMISSION_RATE = 0.05;
 
 type Listing = {
   id: string; title: string; description: string; price: number;
-  category: string; condition: string; images: string[];
+  category: string; condition: string; images: string[]; thumbnails?: string[];
   seller_id: string; seller_name: string; seller_neighborhood: string;
   status: string; created_at: string;
 };
@@ -32,6 +31,11 @@ export default function ListingDetailScreen() {
   const [listing, setListing] = useState<Listing | null>(null);
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState(false);
+  const [openingChat, setOpeningChat] = useState(false);
+  const [photoIndex, setPhotoIndex] = useState(0);
+  const [offerVisible, setOfferVisible] = useState(false);
+  const [offerAmount, setOfferAmount] = useState('');
+  const [sendingOffer, setSendingOffer] = useState(false);
 
   useEffect(() => {
     if (id && id !== 'my-listings') {
@@ -39,6 +43,7 @@ export default function ListingDetailScreen() {
     } else if (id === 'my-listings') {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   async function loadListing() {
@@ -53,59 +58,90 @@ export default function ListingDetailScreen() {
     }
   }
 
-  async function handlePurchase() {
-    if (!listing) return;
+  function requireLogin(): boolean {
+    if (user) return true;
+    Alert.alert('Accedi', 'Per comprare o scrivere al venditore devi accedere.', [
+      { text: 'Annulla', style: 'cancel' },
+      { text: 'Accedi', onPress: () => router.push('/login') },
+    ]);
+    return false;
+  }
 
+  function handlePurchase() {
+    if (!listing || !requireLogin()) return;
     Alert.alert(
-      'Conferma Acquisto',
-      `${listing.title}\n\nTotale: ${listing.price.toFixed(2)} €\nNessuna commissione per chi compra.\n\nVerrai reindirizzato al pagamento sicuro Stripe.`,
+      'Conferma acquisto',
+      `${listing.title}\n\nTotale: ${euro(listing.price)}\n\n` +
+      'Il pagamento resta custodito da Second Chance Market: il venditore lo riceve solo dopo che hai ritirato l\'oggetto. ' +
+      'Se c\'è un problema puoi segnalarlo prima.',
       [
         { text: 'Annulla', style: 'cancel' },
-        { text: 'Paga con Stripe', onPress: async () => {
-          setPurchasing(true);
-          try {
-            const originUrl = BACKEND_URL;
-            const result = await api.createCheckout(listing.id, originUrl);
-            if (result.checkout_url) {
-              await WebBrowser.openBrowserAsync(result.checkout_url);
-              // After browser closes, poll for payment status
-              pollPaymentStatus(result.session_id);
-            }
-          } catch (e: any) {
-            Alert.alert('Errore', e.message || 'Pagamento fallito');
-            setPurchasing(false);
-          }
-        }}
+        { text: 'Paga con Stripe', onPress: () => runPayment() },
       ]
     );
   }
 
-  async function pollPaymentStatus(sessionId: string, attempts = 0) {
-    const maxAttempts = 10;
-    const pollInterval = 2000;
-    if (attempts >= maxAttempts) {
+  async function runPayment() {
+    if (!listing) return;
+    setPurchasing(true);
+    try {
+      const outcome = await payListing(listing.id);
+      if (outcome === 'paid') {
+        Alert.alert('Acquisto completato! 🎉',
+          'Accordati con il venditore in chat per il ritiro. Quando hai l\'oggetto, conferma il ritiro nella chat.',
+          [{ text: 'Vai alle chat', onPress: () => router.push('/(tabs)/chats') }]);
+      } else if (outcome === 'expired') {
+        Alert.alert('Pagamento scaduto', 'La pagina di pagamento è scaduta. Riprova.');
+      } else {
+        Alert.alert('Verifica pagamento', 'Il pagamento potrebbe essere ancora in elaborazione. Controlla nella sezione Chat.');
+      }
+      loadListing();
+    } catch (e: any) {
+      Alert.alert('Errore', e.message || 'Pagamento non riuscito');
+    } finally {
       setPurchasing(false);
-      Alert.alert('Verifica Pagamento', 'Il pagamento potrebbe essere ancora in elaborazione. Controlla nella sezione Chat.');
+    }
+  }
+
+  async function handleContact() {
+    if (!listing || !requireLogin()) return;
+    setOpeningChat(true);
+    try {
+      const res = await api.openListingChat(listing.id);
+      router.push(`/chat/${res.chat_id}`);
+    } catch (e: any) {
+      Alert.alert('Errore', e.message || 'Impossibile aprire la chat');
+    } finally {
+      setOpeningChat(false);
+    }
+  }
+
+  function openOffer() {
+    if (!listing || !requireLogin()) return;
+    setOfferAmount('');
+    setOfferVisible(true);
+  }
+
+  async function sendOffer() {
+    if (!listing) return;
+    const amount = parseFloat(offerAmount.replace(',', '.'));
+    if (!isFinite(amount) || amount < 1) {
+      Alert.alert('Offerta non valida', 'Inserisci un importo di almeno 1 €.');
       return;
     }
+    if (amount >= listing.price) {
+      Alert.alert('Offerta non valida', 'L\'offerta deve essere inferiore al prezzo. Altrimenti puoi acquistare direttamente.');
+      return;
+    }
+    setSendingOffer(true);
     try {
-      const status = await api.checkPaymentStatus(sessionId);
-      if (status.payment_status === 'paid') {
-        setPurchasing(false);
-        Alert.alert(
-          'Acquisto Completato! 🎉',
-          'Pagamento ricevuto. Ora puoi chattare con il venditore per organizzare il ritiro.',
-          [{ text: 'Vai alle Chat', onPress: () => router.push('/(tabs)/chats') }]
-        );
-        return;
-      } else if (status.status === 'expired') {
-        setPurchasing(false);
-        Alert.alert('Scaduto', 'La sessione di pagamento è scaduta. Riprova.');
-        return;
-      }
-      setTimeout(() => pollPaymentStatus(sessionId, attempts + 1), pollInterval);
-    } catch (e) {
-      setPurchasing(false);
+      const offer = await api.makeOffer(listing.id, Math.round(amount * 100) / 100);
+      setOfferVisible(false);
+      router.push(`/chat/${offer.chat_id}`);
+    } catch (e: any) {
+      Alert.alert('Errore', e.message || 'Offerta non inviata');
+    } finally {
+      setSendingOffer(false);
     }
   }
 
@@ -129,22 +165,46 @@ export default function ListingDetailScreen() {
   const isSold = listing.status === 'sold' || listing.status === 'reserved';
   const initial = listing.title.charAt(0).toUpperCase();
   const timeAgo = getTimeAgo(listing.created_at);
+  const photos = (listing.images || []).filter(Boolean);
+  const sellerNet = listing.price - Math.round(listing.price * COMMISSION_RATE * 100) / 100;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <Watermark />
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.imageContainer}>
-          <View style={styles.imagePlaceholder}>
-            <Text style={styles.imageInitial}>{initial}</Text>
-          </View>
+          {photos.length > 0 ? (
+            <>
+              <ScrollView
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                onMomentumScrollEnd={e => setPhotoIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
+              >
+                {photos.map((src, i) => (
+                  <Image key={i} source={{ uri: src }} style={styles.photo} resizeMode="cover" />
+                ))}
+              </ScrollView>
+              {photos.length > 1 && (
+                <View style={styles.dots}>
+                  {photos.map((_, i) => (
+                    <View key={i} style={[styles.dot, i === photoIndex && styles.dotActive]} />
+                  ))}
+                </View>
+              )}
+            </>
+          ) : (
+            <View style={styles.imagePlaceholder}>
+              <Text style={styles.imageInitial}>{initial}</Text>
+            </View>
+          )}
           <TouchableOpacity testID="listing-back-btn" style={styles.backBtn} onPress={() => router.back()}>
             <ArrowLeft size={22} color={COLORS.text.primary} strokeWidth={1.5} />
           </TouchableOpacity>
           {isOwner && !isSold && (
-            <TouchableOpacity 
-              testID="listing-edit-btn" 
-              style={styles.editBtn} 
+            <TouchableOpacity
+              testID="listing-edit-btn"
+              style={styles.editBtn}
               onPress={() => router.push(`/listing/edit?id=${listing.id}`)}
             >
               <Edit3 size={20} color={COLORS.text.primary} strokeWidth={1.5} />
@@ -159,7 +219,7 @@ export default function ListingDetailScreen() {
 
         <View style={styles.content}>
           <View style={styles.priceRow}>
-            <Text style={styles.price}>{listing.price.toFixed(2)} €</Text>
+            <Text style={styles.price}>{euro(listing.price)}</Text>
             <View style={styles.conditionTag}>
               <Shield size={12} color={COLORS.brand.primary} strokeWidth={1.5} />
               <Text style={styles.conditionTagText}>{listing.condition}</Text>
@@ -202,18 +262,18 @@ export default function ListingDetailScreen() {
 
           {!isOwner && !isSold && (
             <View style={styles.commissionInfo}>
-              <Text style={styles.commissionLabel}>Nessuna commissione per chi compra</Text>
-              <Text style={styles.commissionTotal}>
-                Totale: {listing.price.toFixed(2)} €
+              <Text style={styles.commissionLabel}>Pagamento protetto</Text>
+              <Text style={styles.protectText}>
+                Paghi solo il prezzo, senza commissioni. Il venditore riceve i soldi dopo che hai ritirato l’oggetto:
+                se non è come descritto puoi segnalarlo e ti rimborsiamo.
               </Text>
             </View>
           )}
           {isOwner && !isSold && (
             <View style={styles.commissionInfo}>
               <Text style={styles.commissionLabel}>Commissione SCM 5%, solo a vendita conclusa</Text>
-              <Text style={styles.commissionTotal}>
-                Riceverai: {(listing.price - Math.round(listing.price * 5) / 100).toFixed(2)} €
-              </Text>
+              <Text style={styles.commissionTotal}>Riceverai: {euro(sellerNet)}</Text>
+              <Text style={styles.protectText}>Il pagamento ti arriva dopo la consegna, quando l’acquirente conferma il ritiro.</Text>
             </View>
           )}
         </View>
@@ -221,9 +281,16 @@ export default function ListingDetailScreen() {
 
       {!isOwner && !isSold && (
         <View style={styles.bottomBar}>
-          <View style={styles.bottomPrice}>
-            <Text style={styles.bottomPriceLabel}>Totale</Text>
-            <Text style={styles.bottomPriceValue}>{listing.price.toFixed(2)} €</Text>
+          <View style={styles.secondaryRow}>
+            <TouchableOpacity testID="contact-seller-btn" style={styles.outlineBtn} onPress={handleContact} disabled={openingChat}>
+              {openingChat
+                ? <ActivityIndicator color={COLORS.brand.primary} />
+                : <><MessageCircle size={16} color={COLORS.brand.primary} strokeWidth={1.8} /><Text style={styles.outlineBtnText}>Scrivi</Text></>}
+            </TouchableOpacity>
+            <TouchableOpacity testID="make-offer-btn" style={styles.outlineBtn} onPress={openOffer}>
+              <HandCoins size={16} color={COLORS.brand.primary} strokeWidth={1.8} />
+              <Text style={styles.outlineBtnText}>Fai un’offerta</Text>
+            </TouchableOpacity>
           </View>
           <TouchableOpacity
             testID="purchase-btn"
@@ -237,7 +304,7 @@ export default function ListingDetailScreen() {
             ) : (
               <>
                 <CreditCard size={18} color={COLORS.text.inverse} strokeWidth={1.5} />
-                <Text style={styles.purchaseBtnText}>Paga con Stripe</Text>
+                <Text style={styles.purchaseBtnText}>Compra a {euro(listing.price)}</Text>
               </>
             )}
           </TouchableOpacity>
@@ -253,6 +320,43 @@ export default function ListingDetailScreen() {
           </Text>
         </View>
       )}
+
+      <Modal visible={offerVisible} transparent animationType="slide" onRequestClose={() => setOfferVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Fai un’offerta</Text>
+              <TouchableOpacity onPress={() => setOfferVisible(false)} style={{ padding: SPACING.xs }}>
+                <X size={20} color={COLORS.text.secondary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalText}>
+              Prezzo richiesto: {euro(listing.price)}. Il venditore ha 48 ore per rispondere; se accetta, avrai 24 ore per pagare.
+            </Text>
+            <View style={styles.amountRow}>
+              <TextInput
+                testID="offer-amount-input"
+                style={styles.amountInput}
+                keyboardType="decimal-pad"
+                placeholder="0,00"
+                placeholderTextColor={COLORS.text.muted}
+                value={offerAmount}
+                onChangeText={setOfferAmount}
+                autoFocus
+              />
+              <Text style={styles.amountEuro}>€</Text>
+            </View>
+            <TouchableOpacity
+              testID="send-offer-btn"
+              style={[styles.purchaseBtn, { justifyContent: 'center' }, sendingOffer && { opacity: 0.6 }]}
+              onPress={sendOffer}
+              disabled={sendingOffer}
+            >
+              {sendingOffer ? <ActivityIndicator color={COLORS.text.inverse} /> : <Text style={styles.purchaseBtnText}>Invia offerta</Text>}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -298,12 +402,16 @@ function MyListingsView() {
                 style={styles.myListingItem}
                 onPress={() => router.push(`/listing/${item.id}`)}
               >
-                <View style={styles.myListingIcon}>
-                  <Text style={styles.myListingInitial}>{item.title.charAt(0).toUpperCase()}</Text>
-                </View>
+                {item.images?.[0] ? (
+                  <Image source={{ uri: item.images[0] }} style={styles.myListingIcon} />
+                ) : (
+                  <View style={styles.myListingIcon}>
+                    <Text style={styles.myListingInitial}>{item.title.charAt(0).toUpperCase()}</Text>
+                  </View>
+                )}
                 <View style={{ flex: 1 }}>
                   <Text style={styles.myListingTitle}>{item.title}</Text>
-                  <Text style={styles.myListingPrice}>{item.price.toFixed(2)} €</Text>
+                  <Text style={styles.myListingPrice}>{euro(item.price)}</Text>
                 </View>
                 <View style={[styles.statusBadge, item.status === 'sold' && styles.statusSold]}>
                   <Text style={[styles.statusText, item.status === 'sold' && styles.statusTextSold]}>
@@ -334,11 +442,36 @@ function getTimeAgo(dateStr: string): string {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg.primary },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  scroll: { paddingBottom: 120 },
+  scroll: { paddingBottom: 180 },
   imageContainer: {
     width: '100%', height: width * 0.7,
     backgroundColor: COLORS.bg.tertiary,
   },
+  photo: { width, height: width * 0.7 },
+  dots: { position: 'absolute', bottom: SPACING.md, alignSelf: 'center', flexDirection: 'row', gap: 6 },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.55)' },
+  dotActive: { backgroundColor: '#FFFFFF', width: 18 },
+  protectText: { fontSize: 13, color: COLORS.text.secondary, marginTop: SPACING.xs, lineHeight: 19 },
+  secondaryRow: { flexDirection: 'row', gap: SPACING.sm, marginBottom: SPACING.sm },
+  outlineBtn: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    borderWidth: 1.5, borderColor: COLORS.brand.primary, borderRadius: RADIUS.full, paddingVertical: 11,
+  },
+  outlineBtnText: { color: COLORS.brand.primary, fontWeight: '700', fontSize: 14 },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
+  modalCard: {
+    backgroundColor: COLORS.bg.primary, borderTopLeftRadius: RADIUS.lg, borderTopRightRadius: RADIUS.lg,
+    padding: SPACING.lg, paddingBottom: SPACING.xl,
+  },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text.primary },
+  modalText: { fontSize: 14, color: COLORS.text.secondary, marginTop: SPACING.sm, lineHeight: 20 },
+  amountRow: { flexDirection: 'row', alignItems: 'center', marginVertical: SPACING.lg },
+  amountInput: {
+    flex: 1, fontSize: 28, fontWeight: '700', color: COLORS.text.primary,
+    borderBottomWidth: 2, borderBottomColor: COLORS.brand.primary, paddingVertical: SPACING.sm,
+  },
+  amountEuro: { fontSize: 24, fontWeight: '700', color: COLORS.text.secondary, marginLeft: SPACING.sm },
   imagePlaceholder: {
     flex: 1, justifyContent: 'center', alignItems: 'center',
   },
@@ -402,7 +535,6 @@ const styles = StyleSheet.create({
   commissionTotal: { fontSize: 16, fontWeight: '700', color: COLORS.brand.primary, marginTop: SPACING.xs },
   bottomBar: {
     position: 'absolute', bottom: 0, left: 0, right: 0,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     backgroundColor: COLORS.bg.primary, paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.md, paddingBottom: SPACING.xl,
     borderTopWidth: 1, borderTopColor: COLORS.border.light, ...SHADOW.floating,
@@ -411,7 +543,7 @@ const styles = StyleSheet.create({
   bottomPriceLabel: { fontSize: 12, color: COLORS.text.muted },
   bottomPriceValue: { fontSize: 22, fontWeight: '700', color: COLORS.text.primary },
   purchaseBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: SPACING.sm,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: SPACING.sm,
     backgroundColor: COLORS.brand.secondary, borderRadius: RADIUS.full,
     paddingHorizontal: SPACING.xl, paddingVertical: SPACING.md,
     ...SHADOW.soft,

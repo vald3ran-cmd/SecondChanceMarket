@@ -5,14 +5,21 @@ import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react-native';
 import { api } from '../src/api';
+import { useAuth } from '../src/auth';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../src/theme';
 
 type Sale = {
   transaction_id: string; listing_title: string; price: number; commission: number;
-  seller_net: number; payout_status: string; created_at: string;
+  seller_net: number; payout_status: string; created_at: string; auto_release_at?: string | null;
 };
 
 const PAYOUT_LABEL: Record<string, string> = {
+  held: 'In custodia: consegna l\'oggetto',
+  handed_over: 'Consegnato: in attesa di conferma',
+  releasing: 'In trasferimento',
+  released: 'Accreditato su Stripe',
+  disputed: 'Contestato: pagamento sospeso',
+  refunded: 'Annullato e rimborsato',
   transferred: 'Accreditato su Stripe',
   to_pay: 'In attesa di pagamento',
   paid_manually: 'Pagato',
@@ -20,6 +27,7 @@ const PAYOUT_LABEL: Record<string, string> = {
 
 export default function EarningsScreen() {
   const router = useRouter();
+  const { refreshUser } = useAuth();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<any>(null);
@@ -30,11 +38,13 @@ export default function EarningsScreen() {
       const [s, e] = await Promise.all([api.connectStatus(), api.getEarnings()]);
       setStatus(s);
       setEarnings(e);
+      refreshUser();  // payouts_ready decides whether the user can publish
     } catch (err: any) {
       Alert.alert('Errore', err.message || 'Impossibile caricare gli incassi');
     } finally {
       setLoading(false);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -86,12 +96,13 @@ export default function EarningsScreen() {
           </View>
           <Text style={styles.cardText}>
             {ready
-              ? 'Quando vendi, il tuo incasso arriva sul tuo conto Stripe e poi sul tuo IBAN.'
-              : 'Per ricevere i soldi delle vendite inserisci i tuoi dati e il tuo IBAN su Stripe, il servizio di pagamento sicuro che usiamo. Serve una sola volta.'}
+              ? 'Puoi pubblicare annunci. Quando vendi, il pagamento resta in custodia fino alla consegna, poi arriva sul tuo conto Stripe e da lì sul tuo IBAN.'
+              : 'Per pubblicare annunci e ricevere i soldi delle vendite inserisci i tuoi dati e il tuo IBAN su Stripe, il servizio di pagamento sicuro che usiamo. Serve una sola volta.'}
           </Text>
           <Text style={styles.cardText}>
             Pubblicare è gratis. Tratteniamo il {rate}% solo quando vendi, costi del pagamento inclusi.
-            Chi compra paga solo il prezzo.
+            Chi compra paga solo il prezzo. Ricevi il denaro quando l’acquirente conferma il ritiro, oppure
+            in automatico {earnings?.auto_release_days ?? 3} giorni dopo che hai segnato la consegna.
           </Text>
           <TouchableOpacity
             testID={ready ? 'stripe-dashboard-btn' : 'stripe-onboard-btn'}
@@ -117,8 +128,12 @@ export default function EarningsScreen() {
             <Text style={styles.summaryLabel}>Commissioni</Text>
           </View>
           <View style={styles.summaryItem}>
+            <Text style={styles.summaryValue}>{(earnings?.pending ?? 0).toFixed(2)} €</Text>
+            <Text style={styles.summaryLabel}>In custodia</Text>
+          </View>
+          <View style={styles.summaryItem}>
             <Text style={[styles.summaryValue, { color: COLORS.brand.primary }]}>{(earnings?.total_net ?? 0).toFixed(2)} €</Text>
-            <Text style={styles.summaryLabel}>Incassato</Text>
+            <Text style={styles.summaryLabel}>Netto</Text>
           </View>
         </View>
 
@@ -135,6 +150,11 @@ export default function EarningsScreen() {
                 <Text style={styles.saleNet}>Ricevi {s.seller_net.toFixed(2)} €</Text>
                 <Text style={styles.saleStatus}>{PAYOUT_LABEL[s.payout_status] ?? s.payout_status}</Text>
               </View>
+              {s.payout_status === 'handed_over' && s.auto_release_at && (
+                <Text style={styles.saleLine}>
+                  Sblocco automatico il {new Date(s.auto_release_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}
+                </Text>
+              )}
             </View>
           ))
         )}
