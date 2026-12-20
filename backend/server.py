@@ -24,6 +24,9 @@ from collections import defaultdict, deque
 import resend
 from pymongo.errors import DuplicateKeyError
 
+import media
+import push
+
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
@@ -323,7 +326,8 @@ class MessageCreate(BaseModel):
 
 class PurchaseRequest(BaseModel):
     listing_id: str
-    origin_url: str
+    origin_url: str = ""  # ignored: kept for older app versions
+    offer_id: Optional[str] = None  # pay the price of an accepted offer
 
 class PasswordResetRequest(BaseModel):
     email: str
@@ -443,6 +447,11 @@ def send_transaction_complete_email(to: str, buyer_name: str, seller_name: str, 
     </div>
     """
     return send_email(to, f"Transazione Completata: {listing_title}", html)
+
+def notify(user_id: str, title: str, body: str, data: Optional[dict] = None):
+    """Push notification to every device of the user (background, never raises)."""
+    push.send_push(db, user_id, title, body, data)
+
 
 # --- Auth Helpers ---
 def create_token(user_id: str, email: str) -> str:
@@ -766,7 +775,14 @@ async def delete_account(user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Hai una vendita o un acquisto non ancora concluso "
                                                     "(pagamento in custodia). Concludilo prima di eliminare l'account.")
 
+    photos = []
+    async for l in db.listings.find({"seller_id": user_id, "status": {"$in": ["active", "removed"]}},
+                                    {"_id": 0, "images": 1, "thumbnails": 1}):
+        photos += l.get("images", []) + l.get("thumbnails", [])
     await db.listings.delete_many({"seller_id": user_id, "status": {"$in": ["active", "removed"]}})
+    await asyncio.to_thread(media.delete_photos, photos + ([user["avatar"]] if user.get("avatar") else []))
+    await db.offers.update_many({"$or": [{"buyer_id": user_id}, {"seller_id": user_id}],
+                                 "status": {"$in": ["pending", "accepted"]}}, {"$set": {"status": "closed"}})
     await db.listings.update_many({"seller_id": user_id}, {"$set": {"seller_name": gone, "seller_neighborhood": ""}})
 
     for role in ("buyer", "seller"):
@@ -796,6 +812,29 @@ async def delete_account(user=Depends(get_current_user)):
     logger.info(f"Account deleted: {user_id}")
     return {"message": "Account eliminato con successo"}
 
+class PushTokenBody(BaseModel):
+    token: str
+
+
+@api_router.post("/users/push-token")
+async def register_push_token(data: PushTokenBody, user=Depends(get_current_user)):
+    if not push.valid_token(data.token):
+        raise HTTPException(status_code=400, detail="Token notifiche non valido")
+    # The same phone may have been used by another account: it now belongs to this one.
+    await db.users.update_many({"push_tokens": data.token, "id": {"$ne": user["id"]}},
+                               {"$pull": {"push_tokens": data.token}})
+    tokens = [t for t in user.get("push_tokens", []) if t != data.token][-4:] + [data.token]
+    await db.users.update_one({"id": user["id"]}, {"$set": {"push_tokens": tokens}})
+    return {"message": "Notifiche attive"}
+
+
+@api_router.delete("/users/push-token")
+async def remove_push_token(data: PushTokenBody, user=Depends(get_current_user)):
+    """Called at logout: this phone stops receiving this account's notifications."""
+    await db.users.update_one({"id": user["id"]}, {"$pull": {"push_tokens": data.token}})
+    return {"message": "Notifiche disattivate"}
+
+
 @api_router.put("/users/avatar")
 async def update_avatar(data: AvatarUpdate, user=Depends(get_current_user)):
     """Update user avatar"""
@@ -806,11 +845,16 @@ async def update_avatar(data: AvatarUpdate, user=Depends(get_current_user)):
     if not data.avatar.startswith('data:image/'):
         raise HTTPException(status_code=400, detail="Formato immagine non valido")
     
-    await db.users.update_one(
-        {"id": user["id"]},
-        {"$set": {"avatar": data.avatar}}
-    )
-    return {"message": "Avatar aggiornato", "avatar": data.avatar}
+    # Avatars are shown small: store a 480 px thumbnail, never the full photo.
+    try:
+        avatar = await asyncio.to_thread(media.process_avatar, data.avatar, f"avatars/{user['id']}")
+    except media.ImageError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    old = user.get("avatar")
+    await db.users.update_one({"id": user["id"]}, {"$set": {"avatar": avatar}})
+    if old and old != avatar:
+        await asyncio.to_thread(media.delete_photos, [old])
+    return {"message": "Avatar aggiornato", "avatar": avatar}
 
 @api_router.get("/users/{user_id}")
 async def get_user_profile(user_id: str):
@@ -851,6 +895,27 @@ async def release_expired_reservations():
         {"$set": {"status": "active"}, "$unset": {"reserved_by": "", "reserved_until": "", "reserved_session_id": ""}},
     )
 
+async def _store_photos(photos: List[str], listing_id: str, existing: Optional[dict] = None):
+    pairs = None
+    if existing:
+        imgs, thumbs = existing.get("images", []), existing.get("thumbnails", [])
+        pairs = [(img, thumbs[i] if i < len(thumbs) else None) for i, img in enumerate(imgs)]
+    try:
+        return await asyncio.to_thread(media.process_photos, photos or [], f"listings/{listing_id}", pairs)
+    except media.ImageError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Salvataggio foto fallito: {e}")
+        raise HTTPException(status_code=502, detail="Caricamento foto non riuscito, riprova")
+
+
+def _cover(listing: dict) -> str:
+    """Small photo for lists and chats: the thumbnail when there is one."""
+    thumbs = listing.get("thumbnails") or []
+    images = listing.get("images") or []
+    return (thumbs[0] if thumbs else None) or (images[0] if images else "")
+
+
 def payouts_ready(user: Optional[dict]) -> bool:
     """A seller can be paid only with a Stripe account that can receive transfers."""
     return bool(user and user.get("stripe_account_id") and user.get("stripe_charges_enabled"))
@@ -871,6 +936,7 @@ async def create_listing(data: ListingCreate, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Condizione non valida")
     validate_listing_fields(data.title, data.description, data.price)
     listing_id = str(uuid.uuid4())
+    images, thumbnails = await _store_photos(data.images, listing_id)
     listing = {
         "id": listing_id,
         "title": data.title,
@@ -878,7 +944,8 @@ async def create_listing(data: ListingCreate, user=Depends(get_current_user)):
         "price": data.price,
         "category": data.category,
         "condition": data.condition,
-        "images": data.images[:5],
+        "images": images,
+        "thumbnails": thumbnails,
         "seller_id": user["id"],
         "seller_name": user["name"],
         "seller_neighborhood": user.get("neighborhood", ""),
@@ -937,11 +1004,16 @@ async def get_listings(
     elif sort == "price_desc":
         sort_field = [("price", -1)]
 
-    # Lists only need the cover photo: sending every base64 photo made the feed very slow.
-    projection = {"_id": 0, "images": {"$slice": 1}}
+    # Lists only need the cover photo, as a thumbnail: "images" keeps one item for older app versions.
+    projection = {"_id": 0, "images": {"$slice": 1}, "thumbnails": {"$slice": 1}}
+
+    def light(items):
+        for l in items:
+            l["images"] = [_cover(l)] if _cover(l) else []
+        return items
 
     if latitude is None or longitude is None:
-        return await db.listings.find(query, projection).sort(sort_field).skip(skip).limit(limit).to_list(limit)
+        return light(await db.listings.find(query, projection).sort(sort_field).skip(skip).limit(limit).to_list(limit))
 
     # Distance search: filter by radius BEFORE paginating, otherwise pages come out empty
     # and nearby listings can be skipped. A bounding box narrows the query, haversine is exact.
@@ -957,7 +1029,7 @@ async def get_listings(
         if d <= radius_km:
             l["distance_km"] = round(d, 1)
             nearby.append(l)
-    return nearby[skip:skip + limit]
+    return light(nearby[skip:skip + limit])
 
 @api_router.get("/listings/{listing_id}")
 async def get_listing(listing_id: str):
@@ -982,10 +1054,16 @@ async def update_listing(listing_id: str, data: ListingUpdate, user=Depends(get_
         raise HTTPException(status_code=400, detail="Condizione non valida")
     validate_listing_fields(data.title, data.description, data.price)
     update_data = {k: v for k, v in data.dict().items() if v is not None}
+    removed_photos = []
     if "images" in update_data:
-        update_data["images"] = update_data["images"][:5]
+        images, thumbnails = await _store_photos(update_data["images"], listing_id, listing)
+        removed_photos = [u for u in listing.get("images", []) + listing.get("thumbnails", [])
+                          if u not in images and u not in thumbnails]
+        update_data["images"], update_data["thumbnails"] = images, thumbnails
     if update_data:
         await db.listings.update_one({"id": listing_id}, {"$set": update_data})
+    if removed_photos:
+        await asyncio.to_thread(media.delete_photos, removed_photos)
     updated = await db.listings.find_one({"id": listing_id}, {"_id": 0})
     return updated
 
@@ -1000,6 +1078,7 @@ async def delete_listing(listing_id: str, user=Depends(get_current_user)):
     result = await db.listings.delete_one({"id": listing_id, "status": {"$in": ["active", "removed"]}})
     if result.deleted_count == 0:
         raise HTTPException(status_code=400, detail="Non puoi eliminare un annuncio in acquisto o già venduto")
+    await asyncio.to_thread(media.delete_photos, listing.get("images", []) + listing.get("thumbnails", []))
     return {"message": "Annuncio eliminato"}
 
 # --- Stripe Payment Routes ---
@@ -1046,8 +1125,17 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         if old_session is not None and old_session.payment_status == "paid":
             await _mark_paid_and_complete(existing, getattr(old_session, "payment_intent", None))
             raise HTTPException(status_code=400, detail="Hai già acquistato questo articolo")
-        if old_session is not None and old_session.status == "open" and old_session.url:
+        same_offer = existing.get("offer_id") == data.offer_id
+        if old_session is not None and old_session.status == "open" and old_session.url and same_offer:
             return {"checkout_url": old_session.url, "session_id": existing["session_id"], "tx_id": existing["id"]}
+        if old_session is not None and old_session.status == "open" and not same_offer:
+            # Buyer switches between full price and an accepted offer: close the old payment page first.
+            try:
+                stripe.checkout.Session.expire(existing["session_id"])
+            except Exception as e:
+                logger.error(f"Stripe expire failed: {e}")
+                raise HTTPException(status_code=409, detail="Hai già un pagamento aperto per questo articolo: "
+                                                            "riprova tra qualche minuto")
         if old_session is not None:
             await _expire_payment(existing)
         else:
@@ -1065,6 +1153,13 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
     if not payouts_ready(seller):
         raise HTTPException(status_code=409, detail="Il venditore non ha ancora attivato gli incassi: "
                                                     "non è possibile acquistare questo articolo per ora.")
+    price = listing["price"]
+    if data.offer_id:
+        offer = await db.offers.find_one({"id": data.offer_id, "listing_id": data.listing_id,
+                                          "buyer_id": user["id"], "status": "accepted"}, {"_id": 0})
+        if not offer or offer.get("expires_at", "") < now.isoformat():
+            raise HTTPException(status_code=400, detail="L'offerta non è valida o è scaduta")
+        price = offer["amount"]
 
     # Reserve the listing atomically: only one buyer at a time can pay for it.
     reserved_until = now + timedelta(minutes=CHECKOUT_RESERVATION_MINUTES)
@@ -1079,7 +1174,7 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
 
     # Commission model: the buyer pays only the price; SCM keeps COMMISSION_RATE
     # from the seller's amount, Stripe fees included (paid by SCM out of the commission).
-    price_cents = int(round(listing["price"] * 100))
+    price_cents = int(round(price * 100))
     fee_cents = int(round(price_cents * COMMISSION_RATE))
     commission = fee_cents / 100
     total = price_cents / 100
@@ -1142,12 +1237,14 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         "session_id": session.id,
         "listing_id": data.listing_id,
         "listing_title": listing["title"],
-        "listing_image": listing["images"][0] if listing.get("images") else "",
+        "listing_image": _cover(listing),
         "buyer_id": user["id"],
         "buyer_name": user["name"],
         "seller_id": listing["seller_id"],
         "seller_name": listing.get("seller_name", ""),
-        "price": listing["price"],
+        "price": price,
+        "list_price": listing["price"],
+        "offer_id": data.offer_id,
         "commission": commission,
         "total": total,
         "seller_net": seller_net,
@@ -1278,6 +1375,8 @@ async def _complete_purchase(payment_tx: dict):
         "seller_name": payment_tx.get("seller_name", ""),
         "seller_stripe_account": payment_tx.get("seller_stripe_account"),
         "price": payment_tx["price"],
+        "list_price": payment_tx.get("list_price", payment_tx["price"]),
+        "offer_id": payment_tx.get("offer_id"),
         "commission": payment_tx["commission"],
         "total": payment_tx["total"],
         "seller_net": payment_tx.get("seller_net", round(payment_tx["price"] - payment_tx["commission"], 2)),
@@ -1291,33 +1390,30 @@ async def _complete_purchase(payment_tx: dict):
     except DuplicateKeyError:
         return  # Another request completed this purchase at the same time
 
+    if payment_tx.get("offer_id"):
+        await db.offers.update_one({"id": payment_tx["offer_id"]}, {"$set": {"status": "used"}})
+    # Other buyers' open offers on this listing are closed: it's sold.
+    await db.offers.update_many({"listing_id": payment_tx["listing_id"], "status": {"$in": ["pending", "accepted"]}},
+                                {"$set": {"status": "closed"}})
+
     system_text = (f"Acquisto completato! Organizzatevi per il ritiro di \"{payment_tx['listing_title']}\". "
                    f"Il pagamento resta custodito da Second Chance Market: il venditore lo riceve dopo la consegna.")
-    await _attach_sale_chat(payment_tx, tx_id, system_text)
+    chat = await _attach_sale_chat(payment_tx, tx_id, system_text)
+    notify(payment_tx["seller_id"], "Hai venduto!",
+           f"\"{payment_tx['listing_title']}\" è stato pagato. Organizza la consegna in chat.",
+           {"type": "chat", "chat_id": chat["id"]})
 
 
 async def _attach_sale_chat(payment_tx: dict, tx_id: str, system_text: str):
-    message = {
-        "id": str(uuid.uuid4()),
-        "sender_id": "system",
-        "sender_name": "Second Chance Market",
-        "text": system_text,
-        "created_at": datetime.now(timezone.utc).isoformat()
-    }
-    chat = {
-        "id": str(uuid.uuid4()),
-        "transaction_id": tx_id,
-        "listing_id": payment_tx["listing_id"],
-        "listing_title": payment_tx["listing_title"],
-        "listing_image": payment_tx.get("listing_image", ""),
-        "buyer_id": payment_tx["buyer_id"],
-        "buyer_name": payment_tx["buyer_name"],
-        "seller_id": payment_tx["seller_id"],
-        "seller_name": payment_tx.get("seller_name", ""),
-        "messages": [message],
-        "created_at": datetime.now(timezone.utc).isoformat()
-    }
-    await db.chats.insert_one(chat)
+    """Reuse the chat the buyer opened before buying, or open one, and link it to the sale."""
+    listing = {"id": payment_tx["listing_id"], "title": payment_tx["listing_title"],
+               "images": [payment_tx.get("listing_image", "")], "seller_id": payment_tx["seller_id"],
+               "seller_name": payment_tx.get("seller_name", "")}
+    buyer = {"id": payment_tx["buyer_id"], "name": payment_tx["buyer_name"]}
+    chat = await _get_or_create_listing_chat(listing, buyer)
+    await db.chats.update_one({"id": chat["id"]}, {"$set": {"transaction_id": tx_id}})
+    await _push_message(chat["id"], _chat_message("system", "Second Chance Market", system_text))
+    return chat
 
 
 @api_router.post("/webhook/stripe")
@@ -1472,6 +1568,9 @@ async def _release_payout(tx: dict, allowed=(PAYOUT_HANDED_OVER,), by: str = "au
                    f"\"{esc(claimed['listing_title'])}\" sul tuo account Stripe. Arriveranno sul tuo conto "
                    f"con il prossimo bonifico di Stripe.</p>")
     await _post_system_message(claimed["id"], "Pagamento sbloccato: il venditore ha ricevuto il denaro. Grazie!")
+    notify(claimed["seller_id"], "Pagamento sbloccato",
+           f"{claimed['seller_net']:.2f} € per \"{claimed['listing_title']}\" sono sul tuo account Stripe.",
+           {"type": "earnings"})
     return await db.transactions.find_one({"id": claimed["id"]}, {"_id": 0})
 
 
@@ -1549,6 +1648,9 @@ async def hand_over(transaction_id: str, user=Depends(get_current_user)):
     await _post_system_message(transaction_id,
         f"Il venditore ha segnato l'oggetto come consegnato. Acquirente: conferma il ritiro, oppure apri una "
         f"contestazione se c'è un problema. Senza risposta il pagamento si sblocca da solo tra {AUTO_RELEASE_DAYS} giorni.")
+    notify(tx["buyer_id"], "Hai ritirato l'oggetto?",
+           f"Conferma il ritiro di \"{tx['listing_title']}\" o segnala un problema entro {AUTO_RELEASE_DAYS} giorni.",
+           {"type": "transaction", "transaction_id": transaction_id})
     buyer = await db.users.find_one({"id": tx["buyer_id"]}, {"_id": 0, "email": 1, "name": 1})
     if buyer:
         send_email(buyer["email"], f"Hai ritirato \"{tx['listing_title']}\"?",
@@ -1603,6 +1705,9 @@ async def open_dispute(transaction_id: str, data: DisputeCreate, user=Depends(ge
                f"<p>Vendita {esc(transaction_id)} — {esc(tx['listing_title'])} ({tx['price']:.2f} €)</p>"
                f"<p>Acquirente: {esc(tx['buyer_name'])} — Venditore: {esc(tx['seller_name'])}</p>"
                f"<p>Motivo: {esc(reason)}</p><p>{esc(data.description)}</p>")
+    notify(tx["seller_id"], "Contestazione aperta",
+           f"L'acquirente ha segnalato un problema con \"{tx['listing_title']}\". Il pagamento è sospeso.",
+           {"type": "transaction", "transaction_id": transaction_id})
     seller = await db.users.find_one({"id": tx["seller_id"]}, {"_id": 0, "email": 1, "name": 1})
     if seller:
         send_email(seller["email"], f"Contestazione su \"{tx['listing_title']}\"",
@@ -1808,7 +1913,10 @@ async def admin_delete_listing(listing_id: str, user=Depends(get_admin_user)):
     listing = await db.listings.find_one({"id": listing_id})
     if not listing:
         raise HTTPException(status_code=404, detail="Annuncio non trovato")
+    if listing.get("status") in ("reserved", "sold"):
+        raise HTTPException(status_code=400, detail="Annuncio in acquisto o venduto: non si può eliminare")
     await db.listings.delete_one({"id": listing_id})
+    await asyncio.to_thread(media.delete_photos, listing.get("images", []) + listing.get("thumbnails", []))
     logger.info(f"Admin deleted listing: {listing_id} - {listing.get('title')}")
     return {"message": f"Annuncio '{listing.get('title')}' eliminato"}
 
@@ -1908,6 +2016,8 @@ async def admin_refund(transaction_id: str, data: AdminRefund, user=Depends(get_
                                      {"$set": {"status": "active"}, "$unset": {"sold_at": "", "sold_to": ""}})
     await _post_system_message(transaction_id, "Lo staff ha rimborsato l'acquirente: la vendita è annullata.")
     for uid in (tx["buyer_id"], tx["seller_id"]):
+        notify(uid, "Vendita annullata", f"\"{tx['listing_title']}\": l'acquirente è stato rimborsato.",
+               {"type": "transaction", "transaction_id": transaction_id})
         u = await db.users.find_one({"id": uid}, {"_id": 0, "email": 1, "name": 1})
         if u:
             send_email(u["email"], f"Vendita annullata: {tx['listing_title']}",
@@ -1921,13 +2031,79 @@ async def admin_refund(transaction_id: str, data: AdminRefund, user=Depends(get_
 # To make someone admin, set role "admin" on their user directly in MongoDB.
 
 # --- Chat Routes ---
+MAX_MESSAGE_LEN = 2000
+
+
+def _chat_message(sender_id: str, sender_name: str, text: str, **extra) -> dict:
+    return {"id": str(uuid.uuid4()), "sender_id": sender_id, "sender_name": sender_name, "text": text,
+            "created_at": datetime.now(timezone.utc).isoformat(), **extra}
+
+
+async def _push_message(chat_id: str, message: dict):
+    await db.chats.update_one({"id": chat_id}, {"$push": {"messages": message},
+                                                "$set": {"last_message_at": message["created_at"]}})
+
+
+def _unread(chat: dict, user_id: str) -> bool:
+    last = (chat.get("messages") or [None])[-1]
+    if not last or last.get("sender_id") == user_id:
+        return False
+    return last.get("created_at", "") > (chat.get("read_at") or {}).get(user_id, "")
+
+
+async def _get_or_create_listing_chat(listing: dict, buyer: dict) -> dict:
+    """One chat per listing and buyer, opened before (or without) buying."""
+    chat = await db.chats.find_one({"listing_id": listing["id"], "buyer_id": buyer["id"]}, {"_id": 0})
+    if chat:
+        return chat
+    now_iso = datetime.now(timezone.utc).isoformat()
+    chat = {
+        "id": str(uuid.uuid4()),
+        "transaction_id": None,
+        "listing_id": listing["id"],
+        "listing_title": listing["title"],
+        "listing_image": _cover(listing),
+        "buyer_id": buyer["id"],
+        "buyer_name": buyer["name"],
+        "seller_id": listing["seller_id"],
+        "seller_name": listing.get("seller_name", ""),
+        "messages": [],
+        "created_at": now_iso,
+        "last_message_at": now_iso,
+    }
+    try:
+        await db.chats.insert_one(chat)
+    except DuplicateKeyError:
+        pass  # opened at the same time by another request
+    return await db.chats.find_one({"listing_id": listing["id"], "buyer_id": buyer["id"]}, {"_id": 0})
+
+
+@api_router.post("/listings/{listing_id}/chat")
+async def open_listing_chat(listing_id: str, user=Depends(get_current_user)):
+    """Buyer: write to the seller before buying."""
+    listing = await db.listings.find_one({"id": listing_id}, {"_id": 0})
+    if not listing:
+        raise HTTPException(status_code=404, detail="Annuncio non trovato")
+    if listing["seller_id"] == user["id"]:
+        raise HTTPException(status_code=400, detail="È un tuo annuncio")
+    existing = await db.chats.find_one({"listing_id": listing_id, "buyer_id": user["id"]}, {"_id": 0, "id": 1})
+    if not existing and listing.get("status") not in ("active", "reserved"):
+        raise HTTPException(status_code=400, detail="Questo annuncio non è più disponibile")
+    chat = await _get_or_create_listing_chat(listing, user)
+    return {"chat_id": chat["id"]}
+
+
 @api_router.get("/chats")
 async def get_chats(user=Depends(get_current_user)):
     chats = await db.chats.find(
         {"$or": [{"buyer_id": user["id"]}, {"seller_id": user["id"]}]},
         {"_id": 0, "messages": {"$slice": -1}}
-    ).sort("created_at", -1).to_list(100)
+    ).sort([("last_message_at", -1), ("created_at", -1)]).to_list(200)
+    for chat in chats:
+        chat["unread"] = _unread(chat, user["id"])
+        chat.pop("read_at", None)
     return chats
+
 
 @api_router.get("/chats/{chat_id}")
 async def get_chat(chat_id: str, user=Depends(get_current_user)):
@@ -1936,10 +2112,18 @@ async def get_chat(chat_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="Chat non trovata")
     if user["id"] not in [chat["buyer_id"], chat["seller_id"]]:
         raise HTTPException(status_code=403, detail="Non autorizzato")
+    await db.chats.update_one({"id": chat_id}, {"$set": {f"read_at.{user['id']}": datetime.now(timezone.utc).isoformat()}})
+    chat.pop("read_at", None)
     if chat.get("transaction_id"):
         tx = await db.transactions.find_one({"id": chat["transaction_id"]}, {"_id": 0})
         chat["transaction"] = _public_transaction(tx, user) if tx else None
+    listing = await db.listings.find_one({"id": chat["listing_id"]}, {"_id": 0, "status": 1, "price": 1})
+    chat["listing_status"] = listing.get("status") if listing else "deleted"
+    chat["listing_price"] = listing.get("price") if listing else None
+    offers = await db.offers.find({"chat_id": chat_id}, {"_id": 0}).sort("created_at", 1).to_list(100)
+    chat["offers"] = [_public_offer(o, user) for o in offers]
     return chat
+
 
 @api_router.post("/chats/{chat_id}/messages")
 async def send_message(chat_id: str, data: MessageCreate, user=Depends(get_current_user)):
@@ -1948,15 +2132,131 @@ async def send_message(chat_id: str, data: MessageCreate, user=Depends(get_curre
         raise HTTPException(status_code=404, detail="Chat non trovata")
     if user["id"] not in [chat["buyer_id"], chat["seller_id"]]:
         raise HTTPException(status_code=403, detail="Non autorizzato")
-    message = {
-        "id": str(uuid.uuid4()),
-        "sender_id": user["id"],
-        "sender_name": user["name"],
-        "text": data.text,
-        "created_at": datetime.now(timezone.utc).isoformat()
-    }
-    await db.chats.update_one({"id": chat_id}, {"$push": {"messages": message}})
+    text = (data.text or "").strip()
+    if not text or len(text) > MAX_MESSAGE_LEN:
+        raise HTTPException(status_code=400, detail=f"Il messaggio deve avere tra 1 e {MAX_MESSAGE_LEN} caratteri")
+    message = _chat_message(user["id"], user["name"], text)
+    await _push_message(chat_id, message)
+    other = chat["seller_id"] if user["id"] == chat["buyer_id"] else chat["buyer_id"]
+    notify(other, user["name"], text[:140], {"type": "chat", "chat_id": chat_id})
     return message
+
+
+# --- Offers (price proposals in a listing chat) ---
+OFFER_ANSWER_HOURS = 48   # seller has this long to answer
+OFFER_PAY_HOURS = 24      # buyer has this long to pay an accepted offer
+
+
+class OfferCreate(BaseModel):
+    amount: float
+
+
+def _public_offer(offer: dict, user: dict) -> dict:
+    status = offer["status"]
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if status in ("pending", "accepted") and offer.get("expires_at", "") < now_iso:
+        status = "expired"
+    is_seller = user["id"] == offer["seller_id"]
+    return {**offer, "status": status,
+            "can_answer": is_seller and status == "pending",
+            "can_withdraw": not is_seller and status == "pending",
+            "can_pay": not is_seller and status == "accepted"}
+
+
+async def _offer_for_party(offer_id: str, user: dict) -> dict:
+    offer = await db.offers.find_one({"id": offer_id}, {"_id": 0})
+    if not offer or user["id"] not in (offer["buyer_id"], offer["seller_id"]):
+        raise HTTPException(status_code=404, detail="Offerta non trovata")
+    return offer
+
+
+def _euro(amount: float) -> str:
+    return f"{amount:.2f} €".replace(".", ",")
+
+
+@api_router.post("/listings/{listing_id}/offers")
+async def make_offer(listing_id: str, data: OfferCreate, user=Depends(get_current_user)):
+    listing = await db.listings.find_one({"id": listing_id}, {"_id": 0})
+    if not listing or listing.get("status") != "active":
+        raise HTTPException(status_code=400, detail="Questo annuncio non è disponibile")
+    if listing["seller_id"] == user["id"]:
+        raise HTTPException(status_code=400, detail="Non puoi fare offerte sul tuo annuncio")
+    amount = round(float(data.amount), 2)
+    if not math.isfinite(amount) or amount < 1:
+        raise HTTPException(status_code=400, detail="L'offerta minima è 1 €")
+    if amount >= listing["price"]:
+        raise HTTPException(status_code=400, detail="L'offerta deve essere inferiore al prezzo: altrimenti acquista direttamente")
+    now = datetime.now(timezone.utc)
+    open_offer = await db.offers.find_one({"listing_id": listing_id, "buyer_id": user["id"],
+                                           "status": {"$in": ["pending", "accepted"]},
+                                           "expires_at": {"$gt": now.isoformat()}})
+    if open_offer:
+        raise HTTPException(status_code=400, detail="Hai già un'offerta aperta su questo annuncio")
+    chat = await _get_or_create_listing_chat(listing, user)
+    offer = {
+        "id": str(uuid.uuid4()), "listing_id": listing_id, "chat_id": chat["id"],
+        "buyer_id": user["id"], "seller_id": listing["seller_id"], "amount": amount,
+        "listing_price": listing["price"], "status": "pending",
+        "created_at": now.isoformat(), "expires_at": (now + timedelta(hours=OFFER_ANSWER_HOURS)).isoformat(),
+    }
+    await db.offers.insert_one(offer)
+    offer.pop("_id", None)
+    await _push_message(chat["id"], _chat_message(user["id"], user["name"],
+                        f"Offerta: {_euro(amount)} (prezzo {_euro(listing['price'])})", type="offer", offer_id=offer["id"]))
+    notify(listing["seller_id"], "Nuova offerta", f"{user['name']} offre {_euro(amount)} per \"{listing['title']}\"",
+           {"type": "chat", "chat_id": chat["id"]})
+    return _public_offer(offer, user)
+
+
+async def _answer_offer(offer_id: str, user: dict, accept: bool):
+    offer = await _offer_for_party(offer_id, user)
+    if user["id"] != offer["seller_id"]:
+        raise HTTPException(status_code=403, detail="Solo il venditore può rispondere")
+    now = datetime.now(timezone.utc)
+    if accept:
+        listing = await db.listings.find_one({"id": offer["listing_id"]}, {"_id": 0, "status": 1})
+        if not listing or listing.get("status") != "active":
+            raise HTTPException(status_code=400, detail="L'annuncio non è più disponibile")
+    update = ({"status": "accepted", "accepted_at": now.isoformat(),
+               "expires_at": (now + timedelta(hours=OFFER_PAY_HOURS)).isoformat()} if accept
+              else {"status": "rejected", "rejected_at": now.isoformat()})
+    result = await db.offers.update_one(
+        {"id": offer_id, "status": "pending", "expires_at": {"$gt": now.isoformat()}}, {"$set": update})
+    if result.modified_count != 1:
+        raise HTTPException(status_code=400, detail="L'offerta non è più in attesa di risposta")
+    updated = await db.offers.find_one({"id": offer_id}, {"_id": 0})
+    text = (f"Offerta di {_euro(offer['amount'])} accettata: l'acquirente può pagarla entro {OFFER_PAY_HOURS} ore."
+            if accept else f"Offerta di {_euro(offer['amount'])} rifiutata.")
+    await _push_message(offer["chat_id"], _chat_message("system", "Second Chance Market", text,
+                                                        type="offer_update", offer_id=offer_id))
+    notify(offer["buyer_id"], "Offerta accettata" if accept else "Offerta rifiutata", text,
+           {"type": "chat", "chat_id": offer["chat_id"]})
+    return _public_offer(updated, user)
+
+
+@api_router.post("/offers/{offer_id}/accept")
+async def accept_offer(offer_id: str, user=Depends(get_current_user)):
+    return await _answer_offer(offer_id, user, True)
+
+
+@api_router.post("/offers/{offer_id}/reject")
+async def reject_offer(offer_id: str, user=Depends(get_current_user)):
+    return await _answer_offer(offer_id, user, False)
+
+
+@api_router.post("/offers/{offer_id}/withdraw")
+async def withdraw_offer(offer_id: str, user=Depends(get_current_user)):
+    offer = await _offer_for_party(offer_id, user)
+    if user["id"] != offer["buyer_id"]:
+        raise HTTPException(status_code=403, detail="Solo chi ha fatto l'offerta può ritirarla")
+    result = await db.offers.update_one({"id": offer_id, "status": "pending"}, {"$set": {"status": "withdrawn"}})
+    if result.modified_count != 1:
+        raise HTTPException(status_code=400, detail="L'offerta non è più in attesa")
+    updated = await db.offers.find_one({"id": offer_id}, {"_id": 0})
+    await _push_message(offer["chat_id"], _chat_message("system", "Second Chance Market",
+                        f"Offerta di {_euro(offer['amount'])} ritirata.", type="offer_update", offer_id=offer_id))
+    return _public_offer(updated, user)
+
 
 # --- Categories ---
 @api_router.get("/categories")
@@ -2464,6 +2764,18 @@ async def _create_indexes():
     except Exception as e:
         logger.error(f"Indice unico payment_tx_id non creato (duplicati esistenti?): {e}")
     await db.chats.create_index("id", unique=True)
+    await db.chats.create_index([("buyer_id", 1), ("last_message_at", -1)])
+    await db.chats.create_index([("seller_id", 1), ("last_message_at", -1)])
+    try:
+        await db.chats.create_index([("listing_id", 1), ("buyer_id", 1)], unique=True)
+    except Exception as e:
+        logger.error(f"Indice unico chat annuncio/acquirente non creato: {e}")
+    await db.offers.create_index("id", unique=True)
+    await db.offers.create_index([("listing_id", 1), ("buyer_id", 1), ("status", 1)])
+    await db.offers.create_index("chat_id")
+    await db.transactions.create_index([("payout_status", 1), ("auto_release_at", 1)])
+    await db.transactions.create_index("payment_intent_id", sparse=True)
+    await db.users.create_index("push_tokens")
     await db.payment_transactions.create_index("id", unique=True)
     await db.payment_transactions.create_index("session_id", unique=True)
     await db.reports.create_index("id", unique=True)

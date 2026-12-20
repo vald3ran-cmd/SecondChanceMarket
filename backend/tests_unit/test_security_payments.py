@@ -25,6 +25,14 @@ from jose import jwt  # noqa: E402
 import server  # noqa: E402
 
 
+def tiny_png(color=(200, 30, 30), size=(40, 30)):
+    import base64, io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
 class FakeSession(types.SimpleNamespace):
     pass
 
@@ -56,7 +64,13 @@ def env(monkeypatch):
     monkeypatch.setattr(server.stripe.checkout.Session, "retrieve", staticmethod(fake.retrieve))
     monkeypatch.setattr(server, "send_email", lambda *a, **k: None)
     monkeypatch.setattr(server, "STRIPE_WEBHOOK_SECRET", "")
-    fake.transfers, fake.refunds, fake.reversals = [], [], []
+    fake.transfers, fake.refunds, fake.reversals, fake.pushes, fake.expired = [], [], [], [], []
+    monkeypatch.setattr(server, "notify", lambda uid, title, body, data=None: fake.pushes.append((uid, title, body, data)))
+
+    def expire(sid):
+        fake.sessions[sid].status = "expired"
+        fake.expired.append(sid)
+    monkeypatch.setattr(server.stripe.checkout.Session, "expire", staticmethod(expire))
     fake.fail_transfer = False
 
     def transfer_create(**k):
@@ -248,7 +262,7 @@ def test_valuation_cannot_be_unlocked_with_other_session(env):
     c, fake = env
     user, _ = register(c, "User", "u@example.com")
     other, _ = register(c, "Other", "o@example.com")
-    body = {"images": ["data:image/png;base64,AAA"], "category": "Altro", "dating": "2010",
+    body = {"images": [tiny_png()], "category": "Altro", "dating": "2010",
             "condition": "buone", "description": "x", "origin_url": "https://evil.example"}
     v1 = c.post("/api/valuations/create-checkout", headers=user, json=body).json()
     v2 = c.post("/api/valuations/create-checkout", headers=user, json=body).json()
@@ -322,7 +336,7 @@ def _listing_at(c, headers, lat, lng, title="Lampada"):
     make_ready(headers)
     r = c.post("/api/listings", headers=headers, json={
         "title": title, "description": "x", "price": 10, "category": "Altro", "condition": "Buono",
-        "images": ["data:image/png;base64,AAA", "data:image/png;base64,BBB"],
+        "images": [tiny_png(), tiny_png((0, 0, 200))],
         "latitude": lat, "longitude": lng})
     assert r.status_code == 200, r.text
     return r.json()["id"]
