@@ -13,6 +13,23 @@ Marketplace dell'usato: app Expo (branch `frontend`) e API FastAPI + MongoDB (ca
 
 Stati del pagamento di una vendita (`transactions.payout_status`): `held`, `handed_over`, `releasing`, `released`, `disputed`, `refunded`. Le vendite precedenti alla custodia hanno `transferred`, `to_pay` o `paid_manually`.
 
+## Struttura del backend
+
+| File | Contenuto |
+|---|---|
+| `server.py` | assembla l'app (Render avvia `server:app`), pagine HTML, avvio e indici |
+| `core.py` | configurazione, database, router, email, notifiche, autenticazione, costanti |
+| `models.py` | corpi delle richieste condivisi |
+| `accounts.py` | registrazione, login, profilo, posizione, avatar, token push, eliminazione account |
+| `listings.py` | annunci, ricerca per distanza, categorie |
+| `chat.py` | chat (anche prima dell'acquisto) e offerte |
+| `checkout.py` | pagamento con Stripe Checkout, completamento acquisto, webhook |
+| `escrow.py` | custodia del pagamento, consegna, sblocco, contestazioni, Stripe Connect, incassi |
+| `admin.py` | API del pannello admin |
+| `community.py` | segnalazioni e valutazioni tra utenti |
+| `valuations.py` | servizio di valutazione a pagamento |
+| `media.py`, `push.py` | foto (R2) e notifiche push (Expo) |
+
 ## Variabili d'ambiente del backend
 
 | Variabile | Obbligatoria | Note |

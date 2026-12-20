@@ -57,15 +57,15 @@ class FakeStripe:
 
 @pytest.fixture()
 def env(monkeypatch):
-    server.db = AsyncMongoMockClient()["scm_test"]
-    server._rate_buckets.clear()
+    server.core.set_db(AsyncMongoMockClient()["scm_test"])
+    server.core._rate_buckets.clear()
     fake = FakeStripe()
     monkeypatch.setattr(server.stripe.checkout.Session, "create", staticmethod(fake.create))
     monkeypatch.setattr(server.stripe.checkout.Session, "retrieve", staticmethod(fake.retrieve))
-    monkeypatch.setattr(server, "send_email", lambda *a, **k: None)
-    monkeypatch.setattr(server, "STRIPE_WEBHOOK_SECRET", "")
+    monkeypatch.setattr(server.core, "send_email", lambda *a, **k: None)
+    monkeypatch.setattr(server.core, "STRIPE_WEBHOOK_SECRET", "")
     fake.transfers, fake.refunds, fake.reversals, fake.pushes, fake.expired = [], [], [], [], []
-    monkeypatch.setattr(server, "notify", lambda uid, title, body, data=None: fake.pushes.append((uid, title, body, data)))
+    monkeypatch.setattr(server.core, "notify", lambda uid, title, body, data=None: fake.pushes.append((uid, title, body, data)))
 
     def expire(sid):
         fake.sessions[sid].status = "expired"
@@ -237,7 +237,7 @@ def test_webhook_refused_without_secret(env):
 
 def test_webhook_refuses_bad_signature(env, monkeypatch):
     c, _ = env
-    monkeypatch.setattr(server, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    monkeypatch.setattr(server.core, "STRIPE_WEBHOOK_SECRET", "whsec_test")
     r = c.post("/api/webhook/stripe", content=b"{}", headers={"Stripe-Signature": "t=1,v1=bad"})
     assert r.status_code == 400
 
@@ -248,7 +248,7 @@ def test_webhook_with_valid_signature_completes_purchase(env, monkeypatch):
     buyer, _ = register(c, "Buyer", "b@example.com")
     lid = make_listing(c, seller)
     sid = checkout(c, buyer, lid).json()["session_id"]
-    monkeypatch.setattr(server, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    monkeypatch.setattr(server.core, "STRIPE_WEBHOOK_SECRET", "whsec_test")
     event = {"type": "checkout.session.completed",
              "data": {"object": {"id": sid, "payment_status": "paid", "metadata": {}}}}
     monkeypatch.setattr(server.stripe.Webhook, "construct_event", staticmethod(lambda b, s, k: event))
