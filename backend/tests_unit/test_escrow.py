@@ -186,3 +186,21 @@ def test_verify_email_page(env):
     _, uid = register(c, "U", "u@example.com")
     tok = run(server.db.users.find_one({"id": uid}))["email_verification_token"]
     assert "Email verificata" in c.get(f"/verify-email?token={tok}").text
+
+
+def test_failed_auto_release_stays_handed_over_and_retries(env):
+    c, fake = env
+    seller, _ = register(c, "Seller", "seller@example.com")
+    buyer, _ = register(c, "Buyer", "b@example.com")
+    lid = make_listing(c, seller)
+    tx_id, _ = buy(c, fake, buyer, lid)
+    c.post(f"/api/transactions/{tx_id}/handover", headers=seller)
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    run(server.db.transactions.update_one({"id": tx_id}, {"$set": {"auto_release_at": past}}))
+    fake.fail_transfer = True
+    run(server.release_due_payouts())
+    tx = c.get(f"/api/transactions/{tx_id}", headers=seller).json()
+    assert tx["payout_status"] == "handed_over"  # not back to "held": the next run retries
+    fake.fail_transfer = False
+    assert run(server.release_due_payouts()) == 1
+    assert c.get(f"/api/transactions/{tx_id}", headers=seller).json()["payout_status"] == "released"

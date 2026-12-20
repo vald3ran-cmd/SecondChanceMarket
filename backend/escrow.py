@@ -42,7 +42,9 @@ async def _release_payout(tx: dict, allowed=(PAYOUT_HANDED_OVER,), by: str = "au
     )
     if not claimed:
         return await db.transactions.find_one({"id": tx["id"]}, {"_id": 0})
-    previous = claimed.get("payout_previous_status") or PAYOUT_HELD
+    # find_one_and_update returns the document as it was before: claimed["payout_status"] is the
+    # state we took it from, and where it goes back if the transfer fails.
+    previous = claimed.get("payout_status") or PAYOUT_HELD
     stripe.api_key = STRIPE_API_KEY
     try:
         destination = claimed.get("seller_stripe_account")
@@ -114,6 +116,11 @@ async def _post_system_message(transaction_id: str, text: str):
         "text": text, "created_at": datetime.now(timezone.utc).isoformat()}}})
 
 
+async def _chat_id(transaction_id: str) -> Optional[str]:
+    chat = await db.chats.find_one({"transaction_id": transaction_id}, {"_id": 0, "id": 1})
+    return chat["id"] if chat else None
+
+
 async def _get_party_transaction(transaction_id: str, user: dict) -> dict:
     tx = await db.transactions.find_one({"id": transaction_id}, {"_id": 0})
     if not tx or user["id"] not in (tx["buyer_id"], tx["seller_id"]):
@@ -164,7 +171,7 @@ async def hand_over(transaction_id: str, user=Depends(get_current_user)):
         f"contestazione se c'è un problema. Senza risposta il pagamento si sblocca da solo tra {AUTO_RELEASE_DAYS} giorni.")
     core.notify(tx["buyer_id"], "Hai ritirato l'oggetto?",
            f"Conferma il ritiro di \"{tx['listing_title']}\" o segnala un problema entro {AUTO_RELEASE_DAYS} giorni.",
-           {"type": "transaction", "transaction_id": transaction_id})
+           {"type": "transaction", "transaction_id": transaction_id, "chat_id": await _chat_id(transaction_id)})
     buyer = await db.users.find_one({"id": tx["buyer_id"]}, {"_id": 0, "email": 1, "name": 1})
     if buyer:
         core.send_email(buyer["email"], f"Hai ritirato \"{tx['listing_title']}\"?",
@@ -221,7 +228,7 @@ async def open_dispute(transaction_id: str, data: DisputeCreate, user=Depends(ge
                f"<p>Motivo: {esc(reason)}</p><p>{esc(data.description)}</p>")
     core.notify(tx["seller_id"], "Contestazione aperta",
            f"L'acquirente ha segnalato un problema con \"{tx['listing_title']}\". Il pagamento è sospeso.",
-           {"type": "transaction", "transaction_id": transaction_id})
+           {"type": "transaction", "transaction_id": transaction_id, "chat_id": await _chat_id(transaction_id)})
     seller = await db.users.find_one({"id": tx["seller_id"]}, {"_id": 0, "email": 1, "name": 1})
     if seller:
         core.send_email(seller["email"], f"Contestazione su \"{tx['listing_title']}\"",

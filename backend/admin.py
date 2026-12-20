@@ -2,7 +2,7 @@
 import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
-from escrow import _release_payout, _payment_intent_for, _post_system_message
+from escrow import _release_payout, _payment_intent_for, _post_system_message, _chat_id
 
 
 # --- Admin Routes ---
@@ -161,9 +161,10 @@ async def admin_refund(transaction_id: str, data: AdminRefund, user=Depends(get_
         await db.listings.update_one({"id": tx["listing_id"], "status": "sold"},
                                      {"$set": {"status": "active"}, "$unset": {"sold_at": "", "sold_to": ""}})
     await _post_system_message(transaction_id, "Lo staff ha rimborsato l'acquirente: la vendita è annullata.")
+    chat_id = await _chat_id(transaction_id)
     for uid in (tx["buyer_id"], tx["seller_id"]):
         core.notify(uid, "Vendita annullata", f"\"{tx['listing_title']}\": l'acquirente è stato rimborsato.",
-               {"type": "transaction", "transaction_id": transaction_id})
+               {"type": "transaction", "transaction_id": transaction_id, "chat_id": chat_id})
         u = await db.users.find_one({"id": uid}, {"_id": 0, "email": 1, "name": 1})
         if u:
             core.send_email(u["email"], f"Vendita annullata: {tx['listing_title']}",
