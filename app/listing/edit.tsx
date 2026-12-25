@@ -9,6 +9,7 @@ import { ArrowLeft, Check, Camera, X } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
+import { showPermissionAlert } from '../../src/permissions';
 import { COLORS, SPACING, RADIUS, SHADOW, FONTS } from '../../src/theme';
 
 const CATEGORIES = ['Elettronica', 'Abbigliamento', 'Casa & Arredamento', 'Sport & Tempo Libero', 'Libri & Media', 'Altro'];
@@ -130,7 +131,7 @@ export default function EditListingScreen() {
   async function takePhoto() {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permesso necessario', 'Serve accesso alla fotocamera per scattare foto');
+      showPermissionAlert('Permesso necessario', 'Serve accesso alla fotocamera per scattare foto');
       return;
     }
 
@@ -151,7 +152,7 @@ export default function EditListingScreen() {
   async function chooseFromLibrary() {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permesso necessario', 'Serve accesso alla galleria per aggiungere foto');
+      showPermissionAlert('Permesso necessario', 'Serve accesso alla galleria per aggiungere foto');
       return;
     }
 

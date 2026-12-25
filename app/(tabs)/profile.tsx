@@ -14,6 +14,7 @@ import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
 import { coordsForCity } from '../../src/geo';
+import { showPermissionAlert } from '../../src/permissions';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../src/theme';
 import { useLanguage } from '../../src/i18n/LanguageContext';
 
@@ -93,7 +94,9 @@ export default function ProfileScreen() {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert(t('location.permissionNeeded'), t('location.permissionDesc'));
+        showPermissionAlert(t('location.permissionNeeded'), t('location.permissionDesc'), {
+          onReturn: detectIfAllowed, openLabel: t('common.openSettings'), cancelLabel: t('common.notNow'),
+        });
         setDetectingLocation(false);
         return;
       }
@@ -120,6 +123,12 @@ export default function ProfileScreen() {
     } finally {
       setDetectingLocation(false);
     }
+  }
+
+  // Back from the phone settings: detect only if the permission is now granted, without asking again.
+  async function detectIfAllowed() {
+    const { granted } = await Location.getForegroundPermissionsAsync();
+    if (granted) detectLocation();
   }
 
   async function handleUpdateLocation() {
@@ -192,7 +201,9 @@ export default function ProfileScreen() {
   async function handlePickAvatar() {
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permissionResult.granted) {
-      Alert.alert(t('create.permissionNeeded'), t('profile.avatarPermission'));
+      showPermissionAlert(t('create.permissionNeeded'), t('profile.avatarPermission'), {
+        openLabel: t('common.openSettings'), cancelLabel: t('common.notNow'),
+      });
       return;
     }
 

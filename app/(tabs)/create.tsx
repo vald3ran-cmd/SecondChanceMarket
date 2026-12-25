@@ -13,6 +13,7 @@ import { Watermark } from '../../src/components/Watermark';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
+import { showPermissionAlert } from '../../src/permissions';
 import { COLORS, SPACING, RADIUS, CATEGORIES, CONDITIONS, FONTS } from '../../src/theme';
 
 const { width } = Dimensions.get('window');
@@ -107,7 +108,7 @@ export default function CreateScreen() {
   async function launchCamera() {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permesso necessario', 'Serve accesso alla fotocamera per scattare foto');
+      showPermissionAlert('Permesso necessario', 'Serve accesso alla fotocamera per scattare foto');
       return;
     }
     const result = await ImagePicker.launchCameraAsync({
@@ -123,7 +124,7 @@ export default function CreateScreen() {
   async function launchLibrary() {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permesso necessario', 'Serve accesso alla galleria per aggiungere foto');
+      showPermissionAlert('Permesso necessario', 'Serve accesso alla galleria per aggiungere foto');
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({

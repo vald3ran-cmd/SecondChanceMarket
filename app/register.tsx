@@ -9,6 +9,7 @@ import { ArrowLeft, MapPin, Navigation, Globe, Building2 } from 'lucide-react-na
 import * as Location from 'expo-location';
 import { useAuth } from '../src/auth';
 import { coordsForCity } from '../src/geo';
+import { showPermissionAlert } from '../src/permissions';
 import { COLORS, SPACING, RADIUS, FONTS } from '../src/theme';
 import { ScreenBackground } from '../src/components/ScreenBackground';
 import { Watermark } from '../src/components/Watermark';
@@ -43,7 +44,11 @@ export default function RegisterScreen() {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('Permesso posizione', 'Per rilevare automaticamente la tua posizione, abilita i permessi nelle impostazioni.');
+        showPermissionAlert(
+          'Permesso posizione',
+          'Per rilevare automaticamente la tua posizione, abilita i permessi nelle impostazioni. In alternativa, scrivi tu paese e città.',
+          { onReturn: detectIfAllowed },
+        );
         setDetectingLocation(false);
         return;
       }
@@ -70,6 +75,12 @@ export default function RegisterScreen() {
     } finally {
       setDetectingLocation(false);
     }
+  }
+
+  // Back from the phone settings: detect only if the permission is now granted, without asking again.
+  async function detectIfAllowed() {
+    const { granted } = await Location.getForegroundPermissionsAsync();
+    if (granted) detectLocation();
   }
 
   async function handleRegister() {

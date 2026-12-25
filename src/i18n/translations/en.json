@@ -4,6 +4,8 @@
     "error": "Error",
     "success": "Success",
     "cancel": "Cancel",
+    "openSettings": "Open settings",
+    "notNow": "Not now",
     "confirm": "Confirm",
     "save": "Save",
     "delete": "Delete",
