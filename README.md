@@ -39,7 +39,7 @@ Stati del pagamento di una vendita (`transactions.payout_status`): `held`, `hand
 | `STRIPE_API_KEY` | sì | `sk_test_...` in prova, `sk_live_...` in produzione |
 | `STRIPE_WEBHOOK_SECRET` | sì | segreto dell'endpoint webhook dell'account |
 | `STRIPE_CONNECT_WEBHOOK_SECRET` | consigliata | segreto dell'endpoint webhook "Connect" (eventi degli account dei venditori) |
-| `PUBLIC_BASE_URL` | sì | URL pubblico dell'API, per le pagine di ritorno da Stripe e il link di verifica email |
+| `PUBLIC_BASE_URL` | no | URL pubblico dell'API, per le pagine di ritorno da Stripe e il link di verifica email. Su Render si ricava da solo (`RENDER_EXTERNAL_URL`); serve solo con un dominio proprio |
 | `RESEND_API_KEY` | sì | email |
 | `SUPPORT_EMAIL` | no | dove arrivano contestazioni e segnalazioni (default `support@secondchancemarket.store`) |
 | `AUTO_RELEASE_DAYS` | no | giorni dopo la consegna prima dello sblocco automatico (default 3) |

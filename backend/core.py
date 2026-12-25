@@ -70,9 +70,9 @@ STRIPE_CONNECT_WEBHOOK_SECRET = os.environ.get('STRIPE_CONNECT_WEBHOOK_SECRET', 
 RESEND_API_KEY = os.environ.get('RESEND_API_KEY')
 
 # Public URL of this API, used for Stripe return pages (never taken from the client).
-PUBLIC_BASE_URL = os.environ.get(
-    'PUBLIC_BASE_URL', 'https://secondchancemarket-api-6o7y.onrender.com'
-).rstrip('/')
+# Render sets RENDER_EXTERNAL_URL to the address of the running service.
+PUBLIC_BASE_URL = (os.environ.get('PUBLIC_BASE_URL') or os.environ.get('RENDER_EXTERNAL_URL')
+                   or 'https://secondchancemarket-api.onrender.com').rstrip('/')
 
 # How long a listing stays reserved for a buyer during checkout.
 # Stripe requires a Checkout Session to last at least 30 minutes.
