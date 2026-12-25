@@ -10,6 +10,7 @@ import {
   Camera, X, ChevronDown, Smartphone, Shirt, Armchair, Bike, BookOpen, Package, ImageIcon
 } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
+import { ConfirmEmailBanner } from '../../src/components/ConfirmEmailBanner';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
@@ -184,6 +185,7 @@ export default function CreateScreen() {
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <Text style={styles.pageTitle}>Pubblica Annuncio</Text>
           <Text style={styles.pageSubtitle}>Dai una seconda chance ai tuoi oggetti</Text>
+          <ConfirmEmailBanner />
 
           {/* Images */}
           <Text style={styles.label}>Foto (max 5)</Text>

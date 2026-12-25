@@ -10,6 +10,7 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { Watermark } from '../../src/components/Watermark';
+import { ConfirmEmailBanner } from '../../src/components/ConfirmEmailBanner';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
@@ -244,6 +245,7 @@ export default function ProfileScreen() {
       <ScreenBackground />
       <Watermark />
       <ScrollView contentContainerStyle={styles.scroll}>
+        <ConfirmEmailBanner />
         <View style={styles.profileHeader}>
           <TouchableOpacity
             testID="avatar-picker"

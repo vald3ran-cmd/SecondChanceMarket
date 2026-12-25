@@ -9,6 +9,7 @@ import {
   ArrowLeft, MapPin, Tag, Shield, Clock, CreditCard, Edit3, MessageCircle, HandCoins, X
 } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
+import { ConfirmEmailBanner } from '../../src/components/ConfirmEmailBanner';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
 import { payListing, euro } from '../../src/checkout';
@@ -218,6 +219,7 @@ export default function ListingDetailScreen() {
         </View>
 
         <View style={styles.content}>
+          {!isOwner && <ConfirmEmailBanner />}
           <View style={styles.priceRow}>
             <Text style={styles.price}>{euro(listing.price)}</Text>
             <View style={styles.conditionTag}>

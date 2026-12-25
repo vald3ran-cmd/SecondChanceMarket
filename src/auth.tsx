@@ -27,6 +27,7 @@ type User = {
   role?: string;
   avatar?: string;
   email_verified?: boolean;
+  needs_email_confirmation?: boolean;
   rating_avg?: number;
   rating_count?: number;
   payouts_ready?: boolean;
