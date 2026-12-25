@@ -67,9 +67,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loadSession();
   }, []);
 
+  // Keep a copy of the profile for the next start (without the photo, which can be large).
+  useEffect(() => {
+    if (user) AsyncStorage.setItem('user', JSON.stringify({ ...user, avatar: undefined })).catch(() => {});
+  }, [user]);
+
   async function loadSession() {
+    let storedToken: string | null = null;
     try {
-      const storedToken = await AsyncStorage.getItem('token');
+      storedToken = await AsyncStorage.getItem('token');
       const guestMode = await AsyncStorage.getItem('guestMode');
       
       if (guestMode === 'true') {
@@ -78,13 +84,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       
       if (storedToken) {
         setToken(storedToken);
-        const me = await api.getMe();
-        setUser(me);
         setIsGuest(false);
+        // Open at once with the profile saved on the phone, then refresh it: the server may be waking up.
+        const saved = await AsyncStorage.getItem('user');
+        if (saved) {
+          setUser(JSON.parse(saved));
+          setLoading(false);
+        }
+        const me = await api.getMe();
+        if ((await AsyncStorage.getItem('token')) !== storedToken) return;  // logged out or changed account meanwhile
+        setUser(me);
         syncPushToken();
       }
-    } catch {
-      await AsyncStorage.removeItem('token');
+    } catch (e: any) {
+      // Only a refused token ends the session: a slow server or no network must not log the user out.
+      if (e?.status === 401 && (await AsyncStorage.getItem('token')) === storedToken) {
+        await AsyncStorage.multiRemove(['token', 'user']);
+        setToken(null);
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -134,8 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // This phone stops receiving the notifications of this account.
     const pushToken = await getSavedPushToken();
     if (pushToken) await api.removePushToken(pushToken).catch(() => {});
-    await AsyncStorage.removeItem('token');
-    await AsyncStorage.removeItem('guestMode');
+    await AsyncStorage.multiRemove(['token', 'user', 'guestMode']);
     setToken(null);
     setUser(null);
     setIsGuest(false);

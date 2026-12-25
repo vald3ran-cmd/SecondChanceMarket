@@ -28,7 +28,7 @@ async function request(path: string, options: RequestInit = {}) {
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Errore sconosciuto' }));
-    throw new Error(err.detail || `Errore ${res.status}`);
+    throw Object.assign(new Error(err.detail || `Errore ${res.status}`), { status: res.status });
   }
   return res.json();
 }
