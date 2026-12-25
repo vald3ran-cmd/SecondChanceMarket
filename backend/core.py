@@ -406,6 +406,17 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
     except JWTError:
         raise HTTPException(status_code=401, detail="Token scaduto o non valido")
 
+def needs_email_confirmation(user: dict) -> bool:
+    """Only accounts created since this rule exists carry the flag: older ones keep working."""
+    return bool(user.get("email_confirmation_required")) and not user.get("email_verified")
+
+async def get_confirmed_user(user=Depends(get_current_user)):
+    """Logged-in user who may publish, write and buy."""
+    if needs_email_confirmation(user):
+        raise HTTPException(status_code=403, detail="Prima conferma la tua email: apri il link che ti abbiamo inviato "
+                                                    "(controlla anche lo spam).")
+    return user
+
 def haversine_distance(lat1, lon1, lat2, lon2):
     R = 6371
     dlat = math.radians(lat2 - lat1)

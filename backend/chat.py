@@ -55,7 +55,7 @@ async def _get_or_create_listing_chat(listing: dict, buyer: dict) -> dict:
 
 
 @api_router.post("/listings/{listing_id}/chat", dependencies=[Depends(rate_limit("open_chat", 60, 3600))])
-async def open_listing_chat(listing_id: str, user=Depends(get_current_user)):
+async def open_listing_chat(listing_id: str, user=Depends(get_confirmed_user)):
     """Buyer: write to the seller before buying."""
     listing = await db.listings.find_one({"id": listing_id}, {"_id": 0})
     if not listing:
@@ -102,7 +102,7 @@ async def get_chat(chat_id: str, user=Depends(get_current_user)):
 
 
 @api_router.post("/chats/{chat_id}/messages", dependencies=[Depends(rate_limit("message", 120, 600))])
-async def send_message(chat_id: str, data: MessageCreate, user=Depends(get_current_user)):
+async def send_message(chat_id: str, data: MessageCreate, user=Depends(get_confirmed_user)):
     chat = await db.chats.find_one({"id": chat_id})
     if not chat:
         raise HTTPException(status_code=404, detail="Chat non trovata")
@@ -151,7 +151,7 @@ def _euro(amount: float) -> str:
 
 
 @api_router.post("/listings/{listing_id}/offers", dependencies=[Depends(rate_limit("offer", 30, 3600))])
-async def make_offer(listing_id: str, data: OfferCreate, user=Depends(get_current_user)):
+async def make_offer(listing_id: str, data: OfferCreate, user=Depends(get_confirmed_user)):
     listing = await db.listings.find_one({"id": listing_id}, {"_id": 0})
     if not listing or listing.get("status") != "active":
         raise HTTPException(status_code=400, detail="Questo annuncio non è disponibile")

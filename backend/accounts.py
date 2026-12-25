@@ -69,6 +69,7 @@ async def register(data: UserRegister):
         "accepted_privacy_at": datetime.now(timezone.utc).isoformat(),
         "accepted_rules_at": datetime.now(timezone.utc).isoformat(),
         "email_verified": False,
+        "email_confirmation_required": True,
         "email_verification_token": verification_token,
         "email_verification_expires": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(),
         "rating_avg": 0,
@@ -94,6 +95,7 @@ async def register(data: UserRegister):
             "regione": user["regione"],
             "provincia": user["provincia"],
             "email_verified": False,
+            "needs_email_confirmation": True,
         }
     }
 
@@ -216,6 +218,7 @@ async def get_me(user=Depends(get_current_user)):
         "role": user.get("role", "user"),
         "avatar": user.get("avatar"),
         "email_verified": user.get("email_verified", False),
+        "needs_email_confirmation": needs_email_confirmation(user),
         "rating_avg": user.get("rating_avg", 0),
         "rating_count": user.get("rating_count", 0),
         "created_at": user.get("created_at", ""),

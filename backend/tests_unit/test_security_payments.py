@@ -93,13 +93,18 @@ def env(monkeypatch):
         yield c, fake
 
 
-def register(c, name, email):
+def register(c, name, email, confirm=True):
     r = c.post("/api/auth/register", json={
         "name": name, "email": email, "password": "password1",
         "accepted_privacy": True, "accepted_rules": True,
     })
     assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['token']}"}, r.json()["user"]["id"]
+    uid = r.json()["user"]["id"]
+    if confirm:
+        import asyncio
+        asyncio.get_event_loop().run_until_complete(
+            server.db.users.update_one({"id": uid}, {"$set": {"email_verified": True}}))
+    return {"Authorization": f"Bearer {r.json()['token']}"}, uid
 
 
 def make_ready(headers, account="acct_seller"):

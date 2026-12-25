@@ -30,7 +30,7 @@ async def _expire_payment(payment_tx: dict):
 
 
 @api_router.post("/checkout/create")
-async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(get_current_user)):
+async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(get_confirmed_user)):
     # origin_url from the client is ignored: return pages are served by this API.
     await release_expired_reservations()
     stripe.api_key = STRIPE_API_KEY

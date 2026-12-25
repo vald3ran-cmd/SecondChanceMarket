@@ -56,7 +56,7 @@ SELLER_NOT_READY = ("Per vendere devi prima attivare gli incassi con Stripe: "
 
 
 @api_router.post("/listings")
-async def create_listing(data: ListingCreate, user=Depends(get_current_user)):
+async def create_listing(data: ListingCreate, user=Depends(get_confirmed_user)):
     # SCM never keeps money for sellers by hand: selling requires Stripe Connect.
     if not payouts_ready(user):
         raise HTTPException(status_code=403, detail=SELLER_NOT_READY)

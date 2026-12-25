@@ -188,6 +188,35 @@ def test_verify_email_page(env):
     assert "Email verificata" in c.get(f"/verify-email?token={tok}").text
 
 
+def test_unconfirmed_email_can_browse_but_not_publish_write_or_buy(env):
+    c, _ = env
+    seller, _ = register(c, "Seller", "seller@example.com")
+    lid = make_listing(c, seller)
+    new, uid = register(c, "Nuovo", "nuovo@example.com", confirm=False)
+    assert c.get("/api/auth/me", headers=new).json()["needs_email_confirmation"] is True
+    assert c.get(f"/api/listings/{lid}", headers=new).status_code == 200
+    listing = {"title": "X", "description": "Y", "price": 5, "category": "Altro", "condition": "Buono"}
+    calls = [("/api/listings", listing), (f"/api/listings/{lid}/chat", None),
+             (f"/api/listings/{lid}/offers", {"amount": 20}), ("/api/chats/x/messages", {"text": "Ciao"}),
+             ("/api/checkout/create", {"listing_id": lid})]
+    for path, body in calls:
+        r = c.post(path, headers=new, json=body)
+        assert r.status_code == 403 and "conferma la tua email" in r.json()["detail"], path
+    tok = run(server.db.users.find_one({"id": uid}))["email_verification_token"]
+    c.get(f"/verify-email?token={tok}")
+    assert c.get("/api/auth/me", headers=new).json()["needs_email_confirmation"] is False
+    assert c.post(f"/api/listings/{lid}/chat", headers=new).status_code == 200
+
+
+def test_accounts_created_before_the_rule_are_not_blocked(env):
+    c, _ = env
+    seller, _ = register(c, "Seller", "seller@example.com")
+    lid = make_listing(c, seller)
+    old, uid = register(c, "Vecchio", "vecchio@example.com", confirm=False)
+    run(server.db.users.update_one({"id": uid}, {"$unset": {"email_confirmation_required": ""}}))
+    assert c.post(f"/api/listings/{lid}/chat", headers=old).status_code == 200
+
+
 def test_failed_auto_release_stays_handed_over_and_retries(env):
     c, fake = env
     seller, _ = register(c, "Seller", "seller@example.com")
