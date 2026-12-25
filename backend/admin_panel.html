@@ -3,121 +3,153 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Second Chance Market - Admin Panel</title>
+<title>Second Chance Market - Admin</title>
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Pacifico&family=Nunito+Sans:wght@400;600;700;800&display=swap');
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: 'Nunito Sans', sans-serif; background: #FFFFF0; color: #2D3436; min-height: 100vh; }
+  body { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; background: #FFFFF0; color: #2D3436; min-height: 100vh; }
   .login-container { display: flex; justify-content: center; align-items: center; min-height: 100vh; padding: 24px; }
-  .login-card { background: rgba(255,255,240,0.95); border: 1px solid rgba(141,163,153,0.2); border-radius: 16px; padding: 40px; max-width: 400px; width: 100%; box-shadow: 0 4px 12px rgba(45,52,54,0.08); }
-  .login-card h1 { font-family: 'Pacifico', cursive; color: #8DA399; font-size: 28px; text-align: center; margin-bottom: 8px; }
+  .login-container.hidden { display: none; }
+  .login-card { background: #fff; border: 1px solid rgba(141,163,153,0.25); border-radius: 16px; padding: 40px; max-width: 400px; width: 100%; box-shadow: 0 4px 12px rgba(45,52,54,0.08); }
+  .login-card h1 { color: #6B8278; font-size: 26px; text-align: center; margin-bottom: 6px; }
   .login-card p { color: #636E72; text-align: center; margin-bottom: 24px; font-size: 14px; }
   .form-group { margin-bottom: 16px; }
   .form-group label { display: block; font-size: 12px; font-weight: 600; color: #636E72; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
-  .form-group input { width: 100%; padding: 12px 16px; border: 1px solid rgba(141,163,153,0.3); border-radius: 12px; font-size: 15px; background: rgba(255,255,240,0.85); font-family: 'Nunito Sans', sans-serif; color: #2D3436; }
-  .form-group input:focus { outline: none; border-color: #8DA399; }
-  .btn-primary { width: 100%; padding: 14px; background: #8DA399; color: #FFFFF0; border: none; border-radius: 999px; font-size: 16px; font-weight: 700; cursor: pointer; font-family: 'Nunito Sans', sans-serif; }
-  .btn-primary:hover { background: #6B8278; }
-  .btn-danger { padding: 8px 16px; background: #D9534F; color: white; border: none; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: 'Nunito Sans', sans-serif; }
-  .btn-danger:hover { background: #c0392b; }
+  input, select, textarea { width: 100%; padding: 10px 14px; border: 1px solid rgba(141,163,153,0.35); border-radius: 10px; font-size: 14px; font-family: inherit; color: #2D3436; background: #fff; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: #8DA399; }
+  button { font-family: inherit; cursor: pointer; }
+  .btn { padding: 8px 14px; border: none; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .btn-primary { width: 100%; padding: 14px; background: #8DA399; color: #fff; border: none; border-radius: 999px; font-size: 16px; font-weight: 700; }
+  .btn-green { background: #6B8278; color: #fff; }
+  .btn-red { background: #D9534F; color: #fff; }
+  .btn-light { background: rgba(141,163,153,0.15); color: #2D3436; }
+  .btn:disabled { opacity: .5; cursor: default; }
   .error-msg { color: #D9534F; text-align: center; margin-top: 12px; font-size: 14px; }
 
-  /* Dashboard */
   .dashboard { display: none; }
   .dashboard.active { display: block; }
-  .login-container.hidden { display: none; }
-  .topbar { background: rgba(255,255,240,0.95); border-bottom: 1px solid rgba(141,163,153,0.2); padding: 16px 32px; display: flex; justify-content: space-between; align-items: center; }
-  .topbar h2 { font-family: 'Pacifico', cursive; color: #8DA399; font-size: 22px; }
-  .topbar .admin-info { display: flex; align-items: center; gap: 12px; }
-  .topbar .admin-badge { background: #8DA399; color: white; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
-  .btn-logout { padding: 8px 16px; background: transparent; color: #D9534F; border: 1px solid rgba(217,83,79,0.3); border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: 'Nunito Sans', sans-serif; }
+  .topbar { background: #fff; border-bottom: 1px solid rgba(141,163,153,0.2); padding: 14px 32px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .topbar h2 { color: #6B8278; font-size: 20px; }
+  .admin-info { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+  .admin-badge { background: #8DA399; color: #fff; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .btn-logout { padding: 8px 16px; background: transparent; color: #D9534F; border: 1px solid rgba(217,83,79,0.3); border-radius: 999px; font-size: 13px; font-weight: 600; }
 
-  .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; padding: 24px 32px; }
-  .stat-card { background: rgba(255,255,240,0.9); border: 1px solid rgba(141,163,153,0.2); border-radius: 16px; padding: 20px; text-align: center; }
-  .stat-number { font-size: 36px; font-weight: 800; color: #2D3436; }
+  .tabs { display: flex; gap: 6px; padding: 16px 32px 0; flex-wrap: wrap; }
+  .tab { padding: 9px 16px; border-radius: 999px; border: 1px solid rgba(141,163,153,0.3); background: #fff; font-size: 13px; font-weight: 700; color: #636E72; }
+  .tab.active { background: #8DA399; border-color: #8DA399; color: #fff; }
+  .tab .count { background: #D9534F; color: #fff; border-radius: 999px; padding: 1px 7px; margin-left: 6px; font-size: 11px; }
+  .panel { display: none; padding: 20px 32px 40px; }
+  .panel.active { display: block; }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+  .toolbar select { width: auto; }
+
+  .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+  .stat-card { background: #fff; border: 1px solid rgba(141,163,153,0.2); border-radius: 14px; padding: 18px; }
+  .stat-number { font-size: 30px; font-weight: 800; }
   .stat-label { font-size: 13px; color: #636E72; margin-top: 4px; }
-  .stat-card.green .stat-number { color: #8DA399; }
-  .stat-card.orange .stat-number { color: #E07A5F; }
-  .stat-card.blue .stat-number { color: #7F9CF5; }
+  .stat-card.alert .stat-number { color: #D9534F; }
 
-  .section { padding: 0 32px 32px; }
-  .section h3 { font-size: 18px; font-weight: 800; color: #2D3436; margin-bottom: 16px; }
-  .users-table { width: 100%; border-collapse: separate; border-spacing: 0; background: rgba(255,255,240,0.9); border-radius: 16px; overflow: hidden; border: 1px solid rgba(141,163,153,0.2); }
-  .users-table th { background: #8DA399; color: #FFFFF0; padding: 14px 16px; text-align: left; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
-  .users-table td { padding: 12px 16px; border-bottom: 1px solid rgba(141,163,153,0.1); font-size: 14px; }
-  .users-table tr:last-child td { border-bottom: none; }
-  .users-table tr:hover td { background: rgba(141,163,153,0.05); }
-  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; }
-  .badge-admin { background: #8DA399; color: white; }
-  .badge-user { background: rgba(141,163,153,0.15); color: #636E72; }
-  .badge-privacy { background: rgba(94,140,131,0.15); color: #5E8C83; }
-  .user-avatar { width: 36px; height: 36px; border-radius: 50%; background: rgba(141,163,153,0.2); display: flex; align-items: center; justify-content: center; font-weight: 700; color: #8DA399; font-size: 14px; }
-  .user-cell { display: flex; align-items: center; gap: 10px; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; background: #fff; border-radius: 14px; overflow: hidden; border: 1px solid rgba(141,163,153,0.2); }
+  th { background: #8DA399; color: #fff; padding: 12px 14px; text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+  td { padding: 11px 14px; border-bottom: 1px solid rgba(141,163,153,0.12); font-size: 13px; vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(141,163,153,0.15); color: #636E72; white-space: nowrap; }
+  .b-red { background: rgba(217,83,79,0.12); color: #B23B37; }
+  .b-green { background: rgba(107,130,120,0.15); color: #4F665C; }
+  .b-orange { background: rgba(224,122,95,0.15); color: #B4573D; }
+  .muted { color: #8A9396; font-size: 12px; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
   .loading { text-align: center; padding: 40px; color: #636E72; }
+  .thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; margin-right: 4px; }
+  .msgs { max-height: 180px; overflow: auto; background: #FAFAF5; border-radius: 8px; padding: 8px; margin: 6px 0; font-size: 12px; }
   @media (max-width: 768px) {
-    .topbar { padding: 12px 16px; }
-    .stats-grid { padding: 16px; }
-    .section { padding: 0 16px 16px; }
-    .users-table { font-size: 12px; }
-    .users-table th, .users-table td { padding: 8px; }
+    .topbar, .tabs, .panel { padding-left: 14px; padding-right: 14px; }
+    td, th { padding: 8px; }
   }
 </style>
 </head>
 <body>
 
-<!-- Login -->
 <div class="login-container" id="loginContainer">
   <div class="login-card">
-    <h1>Admin Panel</h1>
+    <h1>Admin</h1>
     <p>Second Chance Market</p>
-    <div class="form-group">
-      <label>Email</label>
-      <input type="email" id="loginEmail" placeholder="admin@scm.it">
-    </div>
-    <div class="form-group">
-      <label>Password</label>
-      <input type="password" id="loginPassword" placeholder="Password admin">
-    </div>
-    <button class="btn-primary" onclick="doLogin()">Accedi</button>
+    <div class="form-group"><label>Email</label><input type="email" id="loginEmail" autocomplete="username"></div>
+    <div class="form-group"><label>Password</label><input type="password" id="loginPassword" autocomplete="current-password"></div>
+    <button class="btn-primary" id="loginBtn">Accedi</button>
     <div class="error-msg" id="loginError"></div>
   </div>
 </div>
 
-<!-- Dashboard -->
 <div class="dashboard" id="dashboard">
   <div class="topbar">
     <h2>Second Chance Market</h2>
-    <div class="admin-info">
-      <span class="admin-badge">ADMIN</span>
-      <span id="adminName"></span>
-      <button class="btn-logout" onclick="doLogout()">Esci</button>
+    <div class="admin-info"><span class="admin-badge">ADMIN</span><span id="adminName"></span>
+      <button class="btn-logout" id="logoutBtn">Esci</button></div>
+  </div>
+  <div class="tabs" id="tabs">
+    <button class="tab active" data-tab="overview">Panoramica</button>
+    <button class="tab" data-tab="sales">Vendite e contestazioni<span class="count" id="disputeCount" hidden></span></button>
+    <button class="tab" data-tab="reports">Segnalazioni<span class="count" id="reportCount" hidden></span></button>
+    <button class="tab" data-tab="valuations">Valutazioni<span class="count" id="valuationCount" hidden></span></button>
+    <button class="tab" data-tab="listings">Annunci</button>
+    <button class="tab" data-tab="users">Utenti</button>
+  </div>
+
+  <section class="panel active" id="panel-overview"><div class="stats-grid" id="statsGrid"><div class="loading">Caricamento...</div></div></section>
+
+  <section class="panel" id="panel-sales">
+    <div class="toolbar">
+      <select id="salesFilter">
+        <option value="disputed">Contestate</option>
+        <option value="held">In custodia, da consegnare</option>
+        <option value="handed_over">Consegnate, in attesa di conferma</option>
+        <option value="released">Pagate al venditore</option>
+        <option value="refunded">Rimborsate</option>
+        <option value="to_pay">Vecchie vendite da pagare a mano</option>
+        <option value="">Tutte</option>
+      </select>
+      <button class="btn btn-light" data-reload="sales">Aggiorna</button>
     </div>
-  </div>
+    <div id="salesBox"></div>
+  </section>
 
-  <div class="stats-grid" id="statsGrid">
-    <div class="stat-card green"><div class="stat-number" id="statUsers">-</div><div class="stat-label">Utenti Registrati</div></div>
-    <div class="stat-card orange"><div class="stat-number" id="statListings">-</div><div class="stat-label">Annunci Attivi</div></div>
-    <div class="stat-card blue"><div class="stat-number" id="statTransactions">-</div><div class="stat-label">Transazioni</div></div>
-    <div class="stat-card"><div class="stat-number" id="statRevenue">-</div><div class="stat-label">Revenue Commissioni (€)</div></div>
-  </div>
+  <section class="panel" id="panel-reports">
+    <div class="toolbar"><button class="btn btn-light" data-reload="reports">Aggiorna</button></div>
+    <div id="reportsBox"></div>
+  </section>
 
-  <div class="section">
-    <h3>Utenti Registrati</h3>
-    <div id="usersTableContainer"><div class="loading">Caricamento...</div></div>
-  </div>
+  <section class="panel" id="panel-valuations">
+    <div class="toolbar"><button class="btn btn-light" data-reload="valuations">Aggiorna</button></div>
+    <div id="valuationsBox"></div>
+  </section>
+
+  <section class="panel" id="panel-listings">
+    <div class="toolbar"><input id="listingSearch" placeholder="Cerca per titolo o venditore" style="max-width:320px">
+      <button class="btn btn-light" data-reload="listings">Aggiorna</button></div>
+    <div id="listingsBox"></div>
+  </section>
+
+  <section class="panel" id="panel-users">
+    <div class="toolbar"><input id="userSearch" placeholder="Cerca per nome o email" style="max-width:320px">
+      <button class="btn btn-light" data-reload="users">Aggiorna</button></div>
+    <div id="usersBox"></div>
+  </section>
 </div>
 
 <script>
 const API_BASE = window.location.origin + '/api';
-// The token lives only for this browser tab, not in persistent storage.
 localStorage.removeItem('admin_token');
 let token = sessionStorage.getItem('admin_token');
+let cache = { listings: [], users: [] };
 
 function esc(value) {
   return String(value == null ? '' : value)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
+function euro(n) { return Number(n || 0).toFixed(2) + ' €'; }
+function day(iso) { return iso ? new Date(iso).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' }) : ''; }
+function safeImg(src) { return /^(https:\/\/|data:image\/)/.test(String(src || '')) ? esc(src) : ''; }
 
 async function apiCall(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...options.headers };
@@ -130,130 +162,288 @@ async function apiCall(path, options = {}) {
   return res.json();
 }
 
+function showError(box, e) {
+  box.innerHTML = '<div class="loading" style="color:#D9534F"></div>';
+  box.firstChild.textContent = e.message;
+}
+
+// ---- Login ----
+document.getElementById('loginBtn').addEventListener('click', doLogin);
+document.getElementById('loginPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+document.getElementById('logoutBtn').addEventListener('click', () => {
+  token = null; sessionStorage.removeItem('admin_token');
+  document.getElementById('loginContainer').classList.remove('hidden');
+  document.getElementById('dashboard').classList.remove('active');
+});
+
 async function doLogin() {
-  const email = document.getElementById('loginEmail').value;
-  const password = document.getElementById('loginPassword').value;
   const errorEl = document.getElementById('loginError');
   errorEl.textContent = '';
   try {
-    const res = await apiCall('/auth/login', {
-      method: 'POST', body: JSON.stringify({ email, password })
-    });
+    const res = await apiCall('/auth/login', { method: 'POST', body: JSON.stringify({
+      email: document.getElementById('loginEmail').value, password: document.getElementById('loginPassword').value }) });
     token = res.token;
     sessionStorage.setItem('admin_token', token);
-    // Verify admin role
     const me = await apiCall('/auth/me');
     if (me.role !== 'admin') {
-      token = null;
-      sessionStorage.removeItem('admin_token');
+      token = null; sessionStorage.removeItem('admin_token');
       errorEl.textContent = 'Accesso riservato agli amministratori';
       return;
     }
-    document.getElementById('adminName').textContent = me.name;
-    showDashboard();
-  } catch (e) {
-    errorEl.textContent = e.message;
-  }
+    openDashboard(me);
+  } catch (e) { errorEl.textContent = e.message; }
 }
 
-function doLogout() {
-  token = null;
-  sessionStorage.removeItem('admin_token');
-  document.getElementById('loginContainer').classList.remove('hidden');
-  document.getElementById('dashboard').classList.remove('active');
-}
-
-async function showDashboard() {
+function openDashboard(me) {
+  document.getElementById('adminName').textContent = me.name;
   document.getElementById('loginContainer').classList.add('hidden');
   document.getElementById('dashboard').classList.add('active');
-  await loadDashboardData();
+  loadOverview();
 }
 
-async function loadDashboardData() {
+// ---- Tabs ----
+const loaders = { overview: loadOverview, sales: loadSales, reports: loadReports, valuations: loadValuations,
+                  listings: loadListings, users: loadUsers };
+document.getElementById('tabs').addEventListener('click', (e) => {
+  const tab = e.target.closest('.tab');
+  if (!tab) return;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + tab.dataset.tab));
+  loaders[tab.dataset.tab]();
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-reload]');
+  if (b) loaders[b.dataset.reload]();
+});
+document.getElementById('salesFilter').addEventListener('change', loadSales);
+document.getElementById('listingSearch').addEventListener('input', renderListings);
+document.getElementById('userSearch').addEventListener('input', renderUsers);
+
+function setCount(id, n) {
+  const el = document.getElementById(id);
+  el.hidden = !n; el.textContent = n || '';
+}
+
+// ---- Overview ----
+async function loadOverview() {
+  const box = document.getElementById('statsGrid');
   try {
-    const users = await apiCall('/admin/users');
-    const regularUsers = users.filter(u => u.role !== 'admin');
-    
-    // Stats
-    document.getElementById('statUsers').textContent = regularUsers.length;
-    const totalListings = regularUsers.reduce((sum, u) => sum + (u.listings_count || 0), 0);
-    document.getElementById('statListings').textContent = totalListings;
-    const totalPurchases = regularUsers.reduce((sum, u) => sum + (u.purchases_count || 0), 0);
-    document.getElementById('statTransactions').textContent = totalPurchases;
-    
-    // Try to load transactions for revenue
-    try {
-      const txs = await apiCall('/transactions');
-      const revenue = txs.reduce((sum, t) => sum + (t.commission || 0), 0);
-      document.getElementById('statRevenue').textContent = revenue.toFixed(2);
-    } catch { document.getElementById('statRevenue').textContent = '0.00'; }
-
-    // Users table
-    let html = '<table class="users-table"><thead><tr>';
-    html += '<th>Utente</th><th>Email</th><th>Zona</th><th>Ruolo</th><th>Annunci</th><th>Acquisti</th><th>Privacy</th><th>Registrazione</th><th>Azioni</th>';
-    html += '</tr></thead><tbody>';
-    
-    for (const u of users) {
-      const initial = u.name ? u.name.charAt(0).toUpperCase() : '?';
-      const date = u.created_at ? new Date(u.created_at).toLocaleDateString('it-IT') : 'N/D';
-      const roleBadge = u.role === 'admin' ? '<span class="badge badge-admin">Admin</span>' : '<span class="badge badge-user">Utente</span>';
-      const privacyBadge = u.accepted_privacy_at ? '<span class="badge badge-privacy">Accettata</span>' : '<span class="badge badge-user">N/D</span>';
-      const deleteBtn = u.role !== 'admin'
-        ? '<button class="btn-danger" data-user-id="' + esc(u.id) + '" data-user-name="' + esc(u.name) + '">Elimina</button>'
-        : '';
-
-      html += '<tr>';
-      html += '<td><div class="user-cell"><div class="user-avatar">' + esc(initial) + '</div>' + esc(u.name || 'N/D') + '</div></td>';
-      html += '<td>' + esc(u.email || 'N/D') + '</td>';
-      html += '<td>' + esc(u.neighborhood || 'N/D') + '</td>';
-      html += '<td>' + roleBadge + '</td>';
-      html += '<td>' + Number(u.listings_count || 0) + '</td>';
-      html += '<td>' + Number(u.purchases_count || 0) + '</td>';
-      html += '<td>' + privacyBadge + '</td>';
-      html += '<td>' + esc(date) + '</td>';
-      html += '<td>' + deleteBtn + '</td>';
-      html += '</tr>';
-    }
-    html += '</tbody></table>';
-    document.getElementById('usersTableContainer').innerHTML = html;
-  } catch (e) {
-    const box = document.getElementById('usersTableContainer');
-    box.innerHTML = '<div class="loading" style="color:#D9534F"></div>';
-    box.firstChild.textContent = e.message;
-  }
+    const s = await apiCall('/admin/stats');
+    setCount('disputeCount', s.disputes_open); setCount('reportCount', s.reports_pending);
+    setCount('valuationCount', s.valuations_open);
+    const cards = [
+      [s.users, 'Utenti registrati'], [s.active_listings, 'Annunci attivi'],
+      [s.sales, 'Vendite concluse'], [s.sales_30d, 'Vendite ultimi 30 giorni'],
+      [euro(s.gmv), 'Valore venduto'], [euro(s.commission), 'Commissioni SCM (lorde)'],
+      [euro(s.held), 'Denaro in custodia'], [s.disputes_open, 'Contestazioni aperte', s.disputes_open > 0],
+      [s.payout_errors, 'Trasferimenti non riusciti', s.payout_errors > 0],
+      [s.reports_pending, 'Segnalazioni da vedere', s.reports_pending > 0],
+      [s.valuations_open, 'Valutazioni da fare', s.valuations_open > 0], [s.refunded, 'Vendite rimborsate'],
+    ];
+    box.innerHTML = cards.map(([n, l, alert]) =>
+      '<div class="stat-card' + (alert ? ' alert' : '') + '"><div class="stat-number">' + esc(n) +
+      '</div><div class="stat-label">' + esc(l) + '</div></div>').join('');
+  } catch (e) { showError(box, e); }
 }
 
-// Delete buttons: read id and name from data attributes (never build JS from user text)
-document.getElementById('usersTableContainer').addEventListener('click', (ev) => {
-  const btn = ev.target.closest('button[data-user-id]');
-  if (btn) deleteUser(btn.dataset.userId, btn.dataset.userName);
+// ---- Sales & disputes ----
+const PAYOUT = {
+  held: ['In custodia', 'b-orange'], handed_over: ['Consegnata', 'b-orange'], releasing: ['In trasferimento', ''],
+  released: ['Pagata al venditore', 'b-green'], disputed: ['Contestata', 'b-red'], refunded: ['Rimborsata', ''],
+  refunding: ['Rimborso in corso', ''], transferred: ['Pagata (vecchio sistema)', 'b-green'],
+  to_pay: ['Da pagare a mano', 'b-red'], paid_manually: ['Pagata a mano', 'b-green'],
+};
+
+async function loadSales() {
+  const box = document.getElementById('salesBox');
+  box.innerHTML = '<div class="loading">Caricamento...</div>';
+  const filter = document.getElementById('salesFilter').value;
+  try {
+    const txs = await apiCall('/admin/transactions' + (filter ? '?payout_status=' + encodeURIComponent(filter) : ''));
+    if (!txs.length) { box.innerHTML = '<div class="loading">Nessuna vendita in questo stato.</div>'; return; }
+    let html = '<table><thead><tr><th>Vendita</th><th>Parti</th><th>Importi</th><th>Stato</th><th>Azioni</th></tr></thead><tbody>';
+    for (const t of txs) {
+      const [label, cls] = PAYOUT[t.payout_status] || [t.payout_status, ''];
+      const d = t.dispute;
+      const open = ['held', 'handed_over', 'disputed'].includes(t.payout_status);
+      let actions = '';
+      if (open) actions += '<button class="btn btn-green" data-act="release" data-id="' + esc(t.id) + '">Paga venditore</button>';
+      if (open || t.payout_status === 'released')
+        actions += '<button class="btn btn-red" data-act="refund" data-id="' + esc(t.id) + '">Rimborsa acquirente</button>';
+      if (t.payout_status === 'to_pay')
+        actions += '<button class="btn btn-light" data-act="paid" data-id="' + esc(t.id) + '">Segna pagata</button>';
+      html += '<tr><td><b>' + esc(t.listing_title) + '</b><div class="muted">' + esc(day(t.created_at)) + '<br>' + esc(t.id) + '</div></td>' +
+        '<td>Acquirente: ' + esc(t.buyer_name) + '<br>Venditore: ' + esc(t.seller_name) + '</td>' +
+        '<td>Prezzo ' + euro(t.price) + '<br><span class="muted">Al venditore ' + euro(t.seller_net) + ' · SCM ' + euro(t.commission) + '</span></td>' +
+        '<td><span class="badge ' + cls + '">' + esc(label) + '</span>' +
+        (t.auto_release_at ? '<div class="muted">Sblocco auto: ' + esc(day(t.auto_release_at)) + '</div>' : '') +
+        (t.payout_error ? '<div class="muted" style="color:#B23B37">Errore: ' + esc(t.payout_error) + '</div>' : '') +
+        (d ? '<div style="margin-top:6px"><b>Motivo:</b> ' + esc(d.reason) + '<br>' + esc(d.description) +
+             (d.outcome ? '<br><span class="muted">Esito: ' + esc(d.outcome) + ' — ' + esc(d.note) + '</span>' : '') + '</div>' : '') +
+        '</td><td><div class="actions">' + actions + '</div></td></tr>';
+    }
+    box.innerHTML = html + '</tbody></table>';
+  } catch (e) { showError(box, e); }
+}
+
+document.getElementById('salesBox').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const id = b.dataset.id;
+  try {
+    if (b.dataset.act === 'release') {
+      const note = prompt('Paghi il venditore adesso. Nota per lo storico (facoltativa):');
+      if (note === null) return;
+      b.disabled = true;
+      await apiCall('/admin/transactions/' + id + '/release', { method: 'POST', body: JSON.stringify({ note }) });
+    } else if (b.dataset.act === 'refund') {
+      const note = prompt("Rimborso totale all'acquirente. Se il venditore è già stato pagato, il trasferimento viene stornato.\nNota da inviare alle parti (facoltativa):");
+      if (note === null) return;
+      const relist = confirm("Rimettere l'annuncio in vendita? (OK = sì, Annulla = no)");
+      b.disabled = true;
+      await apiCall('/admin/transactions/' + id + '/refund', { method: 'POST', body: JSON.stringify({ note, relist }) });
+    } else if (b.dataset.act === 'paid') {
+      if (!confirm('Confermi di aver già fatto il bonifico al venditore?')) return;
+      await apiCall('/admin/payouts/' + id + '/paid', { method: 'PUT' });
+    }
+    await loadSales(); loadOverview();
+  } catch (err) { alert('Errore: ' + err.message); b.disabled = false; }
 });
 
-async function deleteUser(userId, userName) {
-  if (!confirm('Sei sicuro di voler eliminare ' + userName + '?\n\nI suoi annunci verranno rimossi.')) return;
+// ---- Reports ----
+async function loadReports() {
+  const box = document.getElementById('reportsBox');
+  box.innerHTML = '<div class="loading">Caricamento...</div>';
   try {
-    await apiCall('/admin/users/' + userId, { method: 'DELETE' });
-    alert('Utente ' + userName + ' eliminato con successo');
-    await loadDashboardData();
-  } catch (e) {
-    alert('Errore: ' + e.message);
-  }
+    const reports = await apiCall('/admin/reports');
+    if (!reports.length) { box.innerHTML = '<div class="loading">Nessuna segnalazione.</div>'; return; }
+    let html = '<table><thead><tr><th>Data</th><th>Da</th><th>Cosa</th><th>Motivo</th><th>Stato</th></tr></thead><tbody>';
+    for (const r of reports) {
+      html += '<tr><td>' + esc(day(r.created_at)) + '</td><td>' + esc(r.reporter_name) + '</td>' +
+        '<td>' + (r.reported_type === 'user' ? 'Utente' : 'Annuncio') + '<div class="muted">' + esc(r.reported_id) + '</div></td>' +
+        '<td><b>' + esc(r.reason) + '</b><br>' + esc(r.description) + '</td>' +
+        '<td><select data-report="' + esc(r.id) + '">' +
+        ['pending', 'reviewed', 'resolved'].map(s => '<option value="' + s + '"' + (r.status === s ? ' selected' : '') + '>' +
+          { pending: 'Da vedere', reviewed: 'Vista', resolved: 'Risolta' }[s] + '</option>').join('') + '</select></td></tr>';
+    }
+    box.innerHTML = html + '</tbody></table>';
+  } catch (e) { showError(box, e); }
 }
+document.getElementById('reportsBox').addEventListener('change', async (e) => {
+  const sel = e.target.closest('select[data-report]');
+  if (!sel) return;
+  try { await apiCall('/admin/reports/' + sel.dataset.report + '?status=' + sel.value, { method: 'PUT' }); loadOverview(); }
+  catch (err) { alert('Errore: ' + err.message); }
+});
 
-// Auto-login if token exists
-(async function() {
-  if (token) {
-    try {
-      const me = await apiCall('/auth/me');
-      if (me.role === 'admin') {
-        document.getElementById('adminName').textContent = me.name;
-        showDashboard();
-        return;
-      }
-    } catch {}
-    sessionStorage.removeItem('admin_token');
-    token = null;
+// ---- Valuations ----
+async function loadValuations() {
+  const box = document.getElementById('valuationsBox');
+  box.innerHTML = '<div class="loading">Caricamento...</div>';
+  try {
+    const vals = await apiCall('/admin/valuations');
+    if (!vals.length) { box.innerHTML = '<div class="loading">Nessuna valutazione.</div>'; return; }
+    let html = '<table><thead><tr><th>Richiesta</th><th>Foto e chat</th><th>Risposta</th></tr></thead><tbody>';
+    for (const v of vals) {
+      const done = v.status === 'completed';
+      html += '<tr><td><b>' + esc(v.category) + '</b> · ' + esc(v.brand) + '<br>' + esc(v.description) +
+        '<div class="muted">' + esc(v.user_name) + ' · ' + esc(day(v.created_at)) + '<br>Datazione: ' + esc(v.dating) +
+        ' · Condizione: ' + esc(v.condition) + '</div></td>' +
+        '<td><div class="thumbs">' + (v.images || []).map(src => safeImg(src) ? '<img src="' + safeImg(src) + '" alt="">' : '').join('') + '</div>' +
+        '<div class="msgs">' + (v.messages || []).map(m => '<div><b>' + esc(m.sender_name) + ':</b> ' + esc(m.text) + '</div>').join('') + '</div>' +
+        (done ? '' : '<div class="actions"><input data-msg="' + esc(v.id) + '" placeholder="Scrivi al cliente"><button class="btn btn-light" data-send="' + esc(v.id) + '">Invia</button></div>') +
+        '</td><td>' + (done
+          ? '<span class="badge b-green">Completata</span><div><b>' + euro(v.estimated_value) + '</b></div><div class="muted">' + esc(v.operator_notes) + '</div>'
+          : '<input type="number" step="0.01" min="0" data-value="' + esc(v.id) + '" placeholder="Valore stimato €">' +
+            '<textarea data-notes="' + esc(v.id) + '" rows="3" placeholder="Note per il cliente" style="margin:6px 0"></textarea>' +
+            '<button class="btn btn-green" data-complete="' + esc(v.id) + '">Invia valutazione</button>') + '</td></tr>';
+    }
+    box.innerHTML = html + '</tbody></table>';
+  } catch (e) { showError(box, e); }
+}
+document.getElementById('valuationsBox').addEventListener('click', async (e) => {
+  const send = e.target.closest('button[data-send]');
+  const complete = e.target.closest('button[data-complete]');
+  try {
+    if (send) {
+      const input = document.querySelector('input[data-msg="' + CSS.escape(send.dataset.send) + '"]');
+      if (!input.value.trim()) return;
+      await apiCall('/valuations/' + send.dataset.send + '/messages', { method: 'POST', body: JSON.stringify({ text: input.value.trim() }) });
+      loadValuations();
+    } else if (complete) {
+      const id = complete.dataset.complete;
+      const value = document.querySelector('input[data-value="' + CSS.escape(id) + '"]').value;
+      const notes = document.querySelector('textarea[data-notes="' + CSS.escape(id) + '"]').value;
+      if (!value) { alert('Inserisci il valore stimato'); return; }
+      await apiCall('/valuations/' + id + '/complete?estimated_value=' + encodeURIComponent(value) +
+                    '&operator_notes=' + encodeURIComponent(notes), { method: 'PUT' });
+      loadValuations(); loadOverview();
+    }
+  } catch (err) { alert('Errore: ' + err.message); }
+});
+
+// ---- Listings ----
+async function loadListings() {
+  const box = document.getElementById('listingsBox');
+  box.innerHTML = '<div class="loading">Caricamento...</div>';
+  try { cache.listings = await apiCall('/admin/listings'); renderListings(); } catch (e) { showError(box, e); }
+}
+function renderListings() {
+  const q = document.getElementById('listingSearch').value.toLowerCase();
+  const rows = cache.listings.filter(l => !q || (l.title + ' ' + l.seller_name + ' ' + l.seller_email).toLowerCase().includes(q));
+  let html = '<table><thead><tr><th>Annuncio</th><th>Venditore</th><th>Prezzo</th><th>Stato</th><th></th></tr></thead><tbody>';
+  for (const l of rows) {
+    const cover = safeImg((l.thumbnails && l.thumbnails[0]) || (l.images && l.images[0]));
+    html += '<tr><td><div class="thumbs" style="display:flex;gap:8px;align-items:center">' + (cover ? '<img src="' + cover + '" alt="">' : '') +
+      '<div><b>' + esc(l.title) + '</b><div class="muted">' + esc(l.category) + ' · ' + esc(day(l.created_at)) + '</div></div></div></td>' +
+      '<td>' + esc(l.seller_name) + '<div class="muted">' + esc(l.seller_email) + '</div></td><td>' + euro(l.price) + '</td>' +
+      '<td><span class="badge">' + esc(l.status) + '</span></td>' +
+      '<td>' + (['active', 'removed'].includes(l.status) ? '<button class="btn btn-red" data-del-listing="' + esc(l.id) + '" data-title="' + esc(l.title) + '">Elimina</button>' : '') + '</td></tr>';
   }
+  document.getElementById('listingsBox').innerHTML = rows.length ? html + '</tbody></table>' : '<div class="loading">Nessun annuncio.</div>';
+}
+document.getElementById('listingsBox').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-del-listing]');
+  if (!b || !confirm('Eliminare "' + b.dataset.title + '"?')) return;
+  try { await apiCall('/admin/listings/' + b.dataset.delListing, { method: 'DELETE' }); loadListings(); }
+  catch (err) { alert('Errore: ' + err.message); }
+});
+
+// ---- Users ----
+async function loadUsers() {
+  const box = document.getElementById('usersBox');
+  box.innerHTML = '<div class="loading">Caricamento...</div>';
+  try { cache.users = await apiCall('/admin/users'); renderUsers(); } catch (e) { showError(box, e); }
+}
+function renderUsers() {
+  const q = document.getElementById('userSearch').value.toLowerCase();
+  const rows = cache.users.filter(u => !q || ((u.name || '') + ' ' + (u.email || '')).toLowerCase().includes(q));
+  let html = '<table><thead><tr><th>Utente</th><th>Zona</th><th>Annunci</th><th>Acquisti</th><th>Stripe</th><th>Registrazione</th><th></th></tr></thead><tbody>';
+  for (const u of rows) {
+    html += '<tr><td><b>' + esc(u.name) + '</b>' + (u.role === 'admin' ? ' <span class="badge b-green">Admin</span>' : '') +
+      '<div class="muted">' + esc(u.email) + (u.email_verified ? ' · verificata' : ' · non verificata') + '</div></td>' +
+      '<td>' + esc(u.neighborhood) + '</td><td>' + Number(u.listings_count || 0) + '</td><td>' + Number(u.purchases_count || 0) + '</td>' +
+      '<td>' + (u.stripe_charges_enabled ? '<span class="badge b-green">Attivo</span>' : '<span class="badge">No</span>') + '</td>' +
+      '<td>' + esc(day(u.created_at)) + '</td>' +
+      '<td>' + (u.role !== 'admin' ? '<button class="btn btn-red" data-del-user="' + esc(u.id) + '" data-name="' + esc(u.name) + '">Elimina</button>' : '') + '</td></tr>';
+  }
+  document.getElementById('usersBox').innerHTML = html + '</tbody></table>';
+}
+document.getElementById('usersBox').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-del-user]');
+  if (!b || !confirm('Eliminare ' + b.dataset.name + '? I suoi annunci verranno rimossi.')) return;
+  try { await apiCall('/admin/users/' + b.dataset.delUser, { method: 'DELETE' }); loadUsers(); }
+  catch (err) { alert('Errore: ' + err.message); }
+});
+
+// Auto-login if the tab still has a token
+(async function () {
+  if (!token) return;
+  try {
+    const me = await apiCall('/auth/me');
+    if (me.role === 'admin') { openDashboard(me); return; }
+  } catch {}
+  sessionStorage.removeItem('admin_token'); token = null;
 })();
 </script>
 </body>
