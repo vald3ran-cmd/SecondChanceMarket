@@ -1,10 +1,39 @@
-import React from 'react';
-import { Stack } from 'expo-router';
+import React, { useEffect, useRef } from 'react';
+import { Stack, useRouter } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { AuthProvider } from '../src/auth';
+import { AuthProvider, useAuth } from '../src/auth';
 import { LanguageProvider } from '../src/i18n/LanguageContext';
 import { COLORS } from '../src/theme';
+
+// Tapping a notification opens the right screen.
+function NotificationRouter() {
+  const router = useRouter();
+  const { loading } = useAuth();
+  const handled = useRef<string | null>(null);
+  useEffect(() => {
+    if (loading) return;  // wait for the session, or the home redirect would cover the chat
+    function open(response: Notifications.NotificationResponse | null) {
+      if (!response || handled.current === response.notification.request.identifier) return;
+      handled.current = response.notification.request.identifier;
+      const data: any = response.notification.request.content.data;
+      if (!data) return;
+      if (data.chat_id) router.push(`/chat/${data.chat_id}`);
+      else if (data.type === 'earnings') router.push('/earnings');
+      else if (data.type === 'transaction') router.push('/(tabs)/chats');
+    }
+    // App opened from a notification while closed
+    const timer = setTimeout(() => {
+      Notifications.getLastNotificationResponseAsync()
+        .then(r => open(r))
+        .catch(() => {});
+    }, 600);
+    const sub = Notifications.addNotificationResponseReceivedListener(r => open(r));
+    return () => { clearTimeout(timer); sub.remove(); };
+  }, [router, loading]);
+  return null;
+}
 
 export default function RootLayout() {
   return (
@@ -12,6 +41,7 @@ export default function RootLayout() {
       <LanguageProvider>
         <AuthProvider>
           <StatusBar style="dark" />
+          <NotificationRouter />
           <Stack
             screenOptions={{
               headerShown: false,
@@ -32,6 +62,8 @@ export default function RootLayout() {
             <Stack.Screen name="admin" />
             <Stack.Screen name="payment-success" />
             <Stack.Screen name="payment-cancel" />
+            <Stack.Screen name="earnings" />
+            <Stack.Screen name="chat/[id]" />
           </Stack>
         </AuthProvider>
       </LanguageProvider>

@@ -13,6 +13,7 @@ import { Watermark } from '../../src/components/Watermark';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
+import { coordsForCity } from '../../src/geo';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../src/theme';
 import { useLanguage } from '../../src/i18n/LanguageContext';
 
@@ -128,9 +129,18 @@ export default function ProfileScreen() {
     }
     setSavingLocation(true);
     try {
+      // City typed by hand: look up its coordinates (0,0 would break the distance search)
+      const typedChanged = paese.trim() !== (user?.paese || '') || citta.trim() !== (user?.citta || '');
+      const justDetected = latitude !== user?.latitude || longitude !== user?.longitude;
+      let coords = latitude && longitude && (justDetected || !typedChanged) ? { latitude, longitude } : null;
+      if (!coords) coords = await coordsForCity(citta.trim(), paese.trim());
+      if (!coords) {
+        Alert.alert(t('common.attention'), 'Città non trovata: controlla città e paese, oppure usa il rilevamento automatico.');
+        return;
+      }
       await api.updateLocation({
-        latitude: latitude || 0,
-        longitude: longitude || 0,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
         neighborhood: `${citta}, ${paese}`,
         paese: paese.trim(),
         citta: citta.trim(),

@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, MapPin, Navigation, Globe, Building2 } from 'lucide-react-native';
 import * as Location from 'expo-location';
 import { useAuth } from '../src/auth';
+import { coordsForCity } from '../src/geo';
 import { COLORS, SPACING, RADIUS, FONTS } from '../src/theme';
 import { ScreenBackground } from '../src/components/ScreenBackground';
 import { Watermark } from '../src/components/Watermark';
@@ -90,14 +91,20 @@ export default function RegisterScreen() {
     }
     setLoading(true);
     try {
+      let coords = latitude != null && longitude != null ? { latitude, longitude } : null;
+      if (!coords) coords = await coordsForCity(citta.trim(), paese.trim());
+      if (!coords) {
+        Alert.alert('Città non trovata', 'Controlla città e paese, oppure usa "Rileva posizione".');
+        return;
+      }
       await register({
         name: name.trim(),
         email: email.trim(),
         password,
         paese: paese.trim(),
         citta: citta.trim(),
-        latitude: latitude || undefined,
-        longitude: longitude || undefined,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
         acceptedPrivacy,
         acceptedRules,
       });

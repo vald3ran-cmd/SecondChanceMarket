@@ -1,14 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  KeyboardAvoidingView, Platform, ActivityIndicator
+  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, KeyboardAvoidingView,
+  Platform, ActivityIndicator, Alert, Modal, AppState
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Send } from 'lucide-react-native';
+import { ArrowLeft, Send, PackageCheck, ShieldAlert, CircleCheck, Star, X } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
+import { payListing, euro } from '../../src/checkout';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../../src/theme';
 
 type Message = {
@@ -17,34 +18,65 @@ type Message = {
   sender_name: string;
   text: string;
   created_at: string;
+  type?: 'offer' | 'offer_update';
+  offer_id?: string;
+};
+
+type Offer = {
+  id: string; amount: number; listing_price: number; status: string; expires_at: string;
+  can_answer: boolean; can_withdraw: boolean; can_pay: boolean;
+};
+
+type Transaction = {
+  id: string; role: 'buyer' | 'seller'; payout_status: string; price: number; seller_net: number;
+  auto_release_at?: string; auto_release_days: number;
+  can_hand_over: boolean; can_confirm: boolean; can_dispute: boolean;
 };
 
 type ChatData = {
   id: string;
+  listing_id: string;
   listing_title: string;
+  listing_status?: string;
+  listing_price?: number;
   buyer_id: string;
   buyer_name: string;
   seller_id: string;
   seller_name: string;
   messages: Message[];
+  offers?: Offer[];
+  transaction?: Transaction | null;
 };
+
+const DISPUTE_REASONS = [
+  'Non ho ricevuto l\'oggetto',
+  'L\'oggetto non è come descritto',
+  'L\'oggetto è danneggiato o non funziona',
+  'Altro',
+];
+
+function day(iso?: string) {
+  return iso ? new Date(iso).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }) : '';
+}
 
 export default function ChatDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
   const router = useRouter();
   const [chat, setChat] = useState<ChatData | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [disputeVisible, setDisputeVisible] = useState(false);
+  const [disputeReason, setDisputeReason] = useState(DISPUTE_REASONS[0]);
+  const [disputeText, setDisputeText] = useState('');
   const flatListRef = useRef<FlatList>(null);
 
   const loadChat = useCallback(async () => {
     try {
       const data = await api.getChat(id!);
       setChat(data);
-      setMessages(data.messages || []);
     } catch (e) {
       console.error(e);
     } finally {
@@ -54,61 +86,220 @@ export default function ChatDetailScreen() {
 
   useEffect(() => { loadChat(); }, [loadChat]);
 
-  // Poll for new messages
+  // New messages every 5 seconds while the screen is open and the app in foreground
   useEffect(() => {
-    const interval = setInterval(async () => {
-      try {
-        const data = await api.getChat(id!);
-        setMessages(data.messages || []);
-      } catch {}
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [id]);
+    let active = AppState.currentState === 'active';
+    const sub = AppState.addEventListener('change', st => { active = st === 'active'; if (active) loadChat(); });
+    const interval = setInterval(() => { if (active) loadChat(); }, 5000);
+    return () => { clearInterval(interval); sub.remove(); };
+  }, [loadChat]);
 
   async function handleSend() {
     if (!text.trim() || sending) return;
     setSending(true);
     try {
       const msg = await api.sendMessage(id!, text.trim());
-      setMessages(prev => [...prev, msg]);
+      setChat(prev => prev ? { ...prev, messages: [...prev.messages, msg] } : prev);
       setText('');
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: true });
-      }, 100);
-    } catch (e) {
-      console.error(e);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+    } catch (e: any) {
+      Alert.alert('Errore', e.message || 'Messaggio non inviato');
     } finally {
       setSending(false);
     }
   }
 
-  const otherName = chat
-    ? (chat.buyer_id === user?.id ? chat.seller_name : chat.buyer_name)
-    : '';
+  async function run(key: string, action: () => Promise<any>, done?: string) {
+    setBusy(key);
+    try {
+      await action();
+      await loadChat();
+      if (done) Alert.alert('Fatto', done);
+    } catch (e: any) {
+      Alert.alert('Errore', e.message || 'Operazione non riuscita');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function confirmHandOver(tx: Transaction) {
+    Alert.alert('Oggetto consegnato?',
+      `Conferma solo se hai già consegnato l'oggetto. L'acquirente avrà ${tx.auto_release_days} giorni per confermare o segnalare un problema; poi il pagamento ti arriva in automatico.`,
+      [{ text: 'Annulla', style: 'cancel' },
+       { text: 'Sì, consegnato', onPress: () => run('handover', () => api.handOver(tx.id)) }]);
+  }
+
+  function confirmPickup(tx: Transaction) {
+    Alert.alert('Confermi il ritiro?',
+      'Conferma solo se hai l\'oggetto ed è come descritto: il pagamento passa subito al venditore e non potrai più contestare.',
+      [{ text: 'Annulla', style: 'cancel' },
+       { text: 'Sì, tutto ok', onPress: () => run('confirm', () => api.confirmPickup(tx.id), 'Grazie! Il venditore riceverà il pagamento.') }]);
+  }
+
+  async function sendDispute() {
+    const tx = chat?.transaction;
+    if (!tx) return;
+    setDisputeVisible(false);
+    await run('dispute', () => api.openDispute(tx.id, disputeReason, disputeText.trim()),
+      'Segnalazione inviata. Il pagamento resta bloccato e lo staff vi contatterà.');
+    setDisputeText('');
+  }
+
+  async function payOffer(offer: Offer) {
+    if (!chat) return;
+    setBusy(`pay-${offer.id}`);
+    try {
+      const outcome = await payListing(chat.listing_id, offer.id);
+      if (outcome === 'paid') Alert.alert('Acquisto completato! 🎉', 'Accordatevi qui per il ritiro.');
+      else if (outcome === 'expired') Alert.alert('Pagamento scaduto', 'Riprova.');
+      else Alert.alert('Verifica pagamento', 'Il pagamento potrebbe essere ancora in elaborazione.');
+      await loadChat();
+    } catch (e: any) {
+      Alert.alert('Errore', e.message || 'Pagamento non riuscito');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const otherName = chat ? (chat.buyer_id === user?.id ? chat.seller_name : chat.buyer_name) : '';
+  const offersById: Record<string, Offer> = {};
+  (chat?.offers || []).forEach(o => { offersById[o.id] = o; });
+
+  function renderOffer(item: Message) {
+    const offer = item.offer_id ? offersById[item.offer_id] : undefined;
+    const isMe = item.sender_id === user?.id;
+    const statusLabel: Record<string, string> = {
+      pending: 'In attesa di risposta', accepted: 'Accettata', rejected: 'Rifiutata', withdrawn: 'Ritirata',
+      expired: 'Scaduta', used: 'Pagata', closed: 'Chiusa',
+    };
+    return (
+      <View style={[styles.msgRow, isMe ? styles.msgRowRight : styles.msgRowLeft]}>
+        <View style={styles.offerCard}>
+          <Text style={styles.offerLabel}>{isMe ? 'La tua offerta' : `Offerta di ${item.sender_name}`}</Text>
+          <Text style={styles.offerAmount}>{offer ? euro(offer.amount) : item.text}</Text>
+          {offer && <Text style={styles.offerSub}>Prezzo richiesto {euro(offer.listing_price)} · {statusLabel[offer.status] || offer.status}</Text>}
+          {offer?.can_answer && (
+            <View style={styles.offerActions}>
+              <TouchableOpacity style={[styles.smallBtn, styles.smallBtnOutline]} disabled={!!busy}
+                onPress={() => run(`reject-${offer.id}`, () => api.rejectOffer(offer.id))}>
+                <Text style={styles.smallBtnOutlineText}>Rifiuta</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.smallBtn} disabled={!!busy}
+                onPress={() => Alert.alert('Accetti l\'offerta?',
+                  `L'acquirente potrà comprare a ${euro(offer.amount)} entro 24 ore. Riceverai ${euro(offer.amount * 0.95)} (meno il 5%).`,
+                  [{ text: 'Annulla', style: 'cancel' },
+                   { text: 'Accetta', onPress: () => run(`accept-${offer.id}`, () => api.acceptOffer(offer.id)) }])}>
+                {busy === `accept-${offer.id}` ? <ActivityIndicator color={COLORS.text.inverse} /> : <Text style={styles.smallBtnText}>Accetta</Text>}
+              </TouchableOpacity>
+            </View>
+          )}
+          {offer?.can_withdraw && (
+            <TouchableOpacity style={[styles.smallBtn, styles.smallBtnOutline, { marginTop: SPACING.sm }]} disabled={!!busy}
+              onPress={() => run(`withdraw-${offer.id}`, () => api.withdrawOffer(offer.id))}>
+              <Text style={styles.smallBtnOutlineText}>Ritira offerta</Text>
+            </TouchableOpacity>
+          )}
+          {offer?.can_pay && (
+            <TouchableOpacity style={[styles.smallBtn, { marginTop: SPACING.sm, backgroundColor: COLORS.brand.secondary }]}
+              disabled={!!busy} onPress={() => payOffer(offer)}>
+              {busy === `pay-${offer.id}`
+                ? <ActivityIndicator color={COLORS.text.inverse} />
+                : <Text style={styles.smallBtnText}>Paga {euro(offer.amount)} entro il {day(offer.expires_at)}</Text>}
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+    );
+  }
 
   function renderMessage({ item }: { item: Message }) {
+    if (item.type === 'offer') return renderOffer(item);
     const isMe = item.sender_id === user?.id;
-    const isSystem = item.sender_id === 'system';
-
-    if (isSystem) {
+    if (item.sender_id === 'system') {
       return (
         <View testID={`msg-system-${item.id}`} style={styles.systemMsg}>
           <Text style={styles.systemMsgText}>{item.text}</Text>
         </View>
       );
     }
-
     return (
-      <View
-        testID={`msg-${item.id}`}
-        style={[styles.msgRow, isMe ? styles.msgRowRight : styles.msgRowLeft]}
-      >
+      <View testID={`msg-${item.id}`} style={[styles.msgRow, isMe ? styles.msgRowRight : styles.msgRowLeft]}>
         <View style={[styles.msgBubble, isMe ? styles.msgBubbleMe : styles.msgBubbleOther]}>
           {!isMe && <Text style={styles.msgSender}>{item.sender_name}</Text>}
           <Text style={[styles.msgText, isMe && { color: COLORS.text.inverse }]}>{item.text}</Text>
           <Text style={[styles.msgTime, isMe && { color: COLORS.text.inverse + '80' }]}>
             {new Date(item.created_at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}
           </Text>
+        </View>
+      </View>
+    );
+  }
+
+  function renderSalePanel() {
+    const tx = chat?.transaction;
+    if (!tx) return null;
+    const seller = tx.role === 'seller';
+    let icon = <PackageCheck size={18} color={COLORS.brand.primary} strokeWidth={1.8} />;
+    let title = '';
+    let body = '';
+    switch (tx.payout_status) {
+      case 'held':
+        title = seller ? 'Pagamento ricevuto, in custodia' : 'Hai pagato: soldi in custodia';
+        body = seller
+          ? `Consegna l'oggetto e premi "Ho consegnato". Riceverai ${euro(tx.seller_net)} quando l'acquirente conferma.`
+          : 'Quando hai l\'oggetto, conferma il ritiro. Se qualcosa non va, segnalalo: il venditore non riceve i soldi finché non è tutto a posto.';
+        break;
+      case 'handed_over':
+      case 'releasing':
+        title = seller ? 'In attesa della conferma dell\'acquirente' : 'Il venditore dice di averti consegnato l\'oggetto';
+        body = seller
+          ? `Se l'acquirente non risponde, il pagamento si sblocca da solo il ${day(tx.auto_release_at)}.`
+          : `Conferma il ritiro o segnala un problema entro il ${day(tx.auto_release_at)}: dopo, il pagamento passa in automatico al venditore.`;
+        break;
+      case 'disputed':
+        icon = <ShieldAlert size={18} color={COLORS.status.error} strokeWidth={1.8} />;
+        title = 'Problema segnalato';
+        body = 'Il pagamento è bloccato. Lo staff di Second Chance Market vi contatterà per risolvere.';
+        break;
+      case 'refunded':
+        icon = <ShieldAlert size={18} color={COLORS.text.secondary} strokeWidth={1.8} />;
+        title = 'Vendita annullata';
+        body = 'L\'acquirente è stato rimborsato.';
+        break;
+      default:
+        icon = <CircleCheck size={18} color={COLORS.status.success} strokeWidth={1.8} />;
+        title = 'Vendita conclusa';
+        body = seller ? `Hai ricevuto ${euro(tx.seller_net)} sul tuo conto Stripe.` : 'Grazie per aver usato Second Chance Market!';
+    }
+    const done = ['released', 'transferred', 'paid_manually', 'to_pay'].includes(tx.payout_status);
+    return (
+      <View style={styles.salePanel}>
+        <View style={styles.salePanelHead}>{icon}<Text style={styles.salePanelTitle}>{title}</Text></View>
+        <Text style={styles.salePanelText}>{body}</Text>
+        <View style={styles.offerActions}>
+          {tx.can_hand_over && (
+            <TouchableOpacity testID="handover-btn" style={styles.smallBtn} disabled={!!busy} onPress={() => confirmHandOver(tx)}>
+              {busy === 'handover' ? <ActivityIndicator color={COLORS.text.inverse} /> : <Text style={styles.smallBtnText}>Ho consegnato</Text>}
+            </TouchableOpacity>
+          )}
+          {tx.can_dispute && (
+            <TouchableOpacity testID="dispute-btn" style={[styles.smallBtn, styles.smallBtnOutline]} disabled={!!busy}
+              onPress={() => setDisputeVisible(true)}>
+              <Text style={styles.smallBtnOutlineText}>Segnala un problema</Text>
+            </TouchableOpacity>
+          )}
+          {tx.can_confirm && (
+            <TouchableOpacity testID="confirm-pickup-btn" style={styles.smallBtn} disabled={!!busy} onPress={() => confirmPickup(tx)}>
+              {busy === 'confirm' ? <ActivityIndicator color={COLORS.text.inverse} /> : <Text style={styles.smallBtnText}>Ho ritirato, tutto ok</Text>}
+            </TouchableOpacity>
+          )}
+          {done && (
+            <TouchableOpacity style={[styles.smallBtn, styles.smallBtnOutline]}
+              onPress={() => router.push(`/rate-transaction?transactionId=${tx.id}&otherUserName=${encodeURIComponent(otherName)}`)}>
+              <Star size={14} color={COLORS.brand.primary} strokeWidth={1.8} />
+              <Text style={styles.smallBtnOutlineText}>Lascia una recensione</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
     );
@@ -127,34 +318,36 @@ export default function ChatDetailScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <Watermark />
-      {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity testID="chat-back-btn" onPress={() => router.back()} style={styles.backBtn}>
           <ArrowLeft size={22} color={COLORS.text.primary} strokeWidth={1.5} />
         </TouchableOpacity>
-        <View style={styles.headerInfo}>
+        <TouchableOpacity style={styles.headerInfo} onPress={() => chat && router.push(`/listing/${chat.listing_id}`)}>
           <Text style={styles.headerName}>{otherName}</Text>
-          <Text style={styles.headerTitle} numberOfLines={1}>{chat?.listing_title}</Text>
-        </View>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {chat?.listing_title}{chat?.listing_price != null && !chat?.transaction ? ` · ${euro(chat.listing_price)}` : ''}
+          </Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Messages */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.flex}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
-      >
+      {renderSalePanel()}
+
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.flex}>
         <FlatList
           ref={flatListRef}
           testID="messages-list"
-          data={messages}
+          data={chat?.messages || []}
           keyExtractor={(item) => item.id}
           renderItem={renderMessage}
           contentContainerStyle={styles.messagesList}
           onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
+          ListEmptyComponent={
+            <Text style={styles.emptyText}>
+              Scrivi a {otherName} per chiedere informazioni o accordarvi sul ritiro.
+            </Text>
+          }
         />
 
-        {/* Input */}
         <View style={styles.inputBar}>
           <TextInput
             testID="chat-input"
@@ -164,7 +357,7 @@ export default function ChatDetailScreen() {
             value={text}
             onChangeText={setText}
             multiline
-            maxLength={500}
+            maxLength={2000}
           />
           <TouchableOpacity
             testID="send-message-btn"
@@ -176,6 +369,37 @@ export default function ChatDetailScreen() {
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
+
+      <Modal visible={disputeVisible} transparent animationType="slide" onRequestClose={() => setDisputeVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Segnala un problema</Text>
+              <TouchableOpacity onPress={() => setDisputeVisible(false)} style={{ padding: SPACING.xs }}>
+                <X size={20} color={COLORS.text.secondary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalText}>Il pagamento resterà bloccato finché lo staff non verifica.</Text>
+            {DISPUTE_REASONS.map(r => (
+              <TouchableOpacity key={r} style={[styles.reason, disputeReason === r && styles.reasonActive]} onPress={() => setDisputeReason(r)}>
+                <Text style={[styles.reasonText, disputeReason === r && { color: COLORS.text.inverse }]}>{r}</Text>
+              </TouchableOpacity>
+            ))}
+            <TextInput
+              style={styles.disputeInput}
+              placeholder="Descrivi cosa è successo"
+              placeholderTextColor={COLORS.text.muted}
+              value={disputeText}
+              onChangeText={setDisputeText}
+              multiline
+              maxLength={2000}
+            />
+            <TouchableOpacity style={[styles.smallBtn, { backgroundColor: COLORS.status.error, paddingVertical: 14 }]} onPress={sendDispute}>
+              <Text style={styles.smallBtnText}>Invia segnalazione</Text>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -194,48 +418,73 @@ const styles = StyleSheet.create({
   headerInfo: { flex: 1, marginLeft: SPACING.sm },
   headerName: { fontSize: 16, fontWeight: '700', color: COLORS.text.primary },
   headerTitle: { fontSize: 12, color: COLORS.brand.primary },
-  messagesList: { padding: SPACING.md, paddingBottom: SPACING.md },
+  salePanel: {
+    margin: SPACING.md, marginBottom: 0, padding: SPACING.md, borderRadius: RADIUS.md,
+    backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: COLORS.border.light, ...SHADOW.soft,
+  },
+  salePanelHead: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  salePanelTitle: { fontSize: 15, fontWeight: '700', color: COLORS.text.primary, flex: 1 },
+  salePanelText: { fontSize: 13, color: COLORS.text.secondary, marginTop: 6, lineHeight: 19 },
+  messagesList: { padding: SPACING.md, paddingBottom: SPACING.md, flexGrow: 1 },
+  emptyText: { textAlign: 'center', color: COLORS.text.secondary, marginTop: SPACING.xl, paddingHorizontal: SPACING.lg },
   systemMsg: {
     alignSelf: 'center', backgroundColor: COLORS.brand.primary + '15',
     borderRadius: RADIUS.md, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm,
-    marginVertical: SPACING.sm, maxWidth: '80%',
+    marginVertical: SPACING.sm, maxWidth: '85%',
   },
   systemMsgText: { fontSize: 13, color: COLORS.brand.primaryDark, textAlign: 'center', fontStyle: 'italic' },
   msgRow: { marginBottom: SPACING.sm },
   msgRowLeft: { alignItems: 'flex-start' },
   msgRowRight: { alignItems: 'flex-end' },
-  msgBubble: {
-    maxWidth: '78%', borderRadius: RADIUS.lg,
-    paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm,
-  },
-  msgBubbleMe: {
-    backgroundColor: COLORS.brand.primary,
-    borderBottomRightRadius: SPACING.xs,
-  },
+  msgBubble: { maxWidth: '78%', borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm },
+  msgBubbleMe: { backgroundColor: COLORS.brand.primary, borderBottomRightRadius: SPACING.xs },
   msgBubbleOther: {
-    backgroundColor: COLORS.bg.secondary,
-    borderBottomLeftRadius: SPACING.xs,
+    backgroundColor: COLORS.bg.secondary, borderBottomLeftRadius: SPACING.xs,
     borderWidth: 1, borderColor: COLORS.border.light,
   },
   msgSender: { fontSize: 11, color: COLORS.brand.primary, fontWeight: '600', marginBottom: 2 },
   msgText: { fontSize: 15, color: COLORS.text.primary, lineHeight: 20 },
   msgTime: { fontSize: 10, color: COLORS.text.muted, marginTop: SPACING.xs, alignSelf: 'flex-end' },
+  offerCard: {
+    width: '80%', backgroundColor: '#FFFFFF', borderRadius: RADIUS.md, padding: SPACING.md,
+    borderWidth: 1.5, borderColor: COLORS.brand.secondary + '60',
+  },
+  offerLabel: { fontSize: 12, color: COLORS.text.secondary, fontWeight: '600' },
+  offerAmount: { fontSize: 24, fontWeight: '800', color: COLORS.brand.secondary, marginTop: 2 },
+  offerSub: { fontSize: 12, color: COLORS.text.secondary, marginTop: 2 },
+  offerActions: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm, marginTop: SPACING.sm },
+  smallBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    backgroundColor: COLORS.brand.primary, borderRadius: RADIUS.full, paddingHorizontal: SPACING.md, paddingVertical: 10,
+  },
+  smallBtnText: { color: COLORS.text.inverse, fontWeight: '700', fontSize: 13 },
+  smallBtnOutline: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: COLORS.brand.primary },
+  smallBtnOutlineText: { color: COLORS.brand.primary, fontWeight: '700', fontSize: 13 },
   inputBar: {
     flexDirection: 'row', alignItems: 'flex-end', gap: SPACING.sm,
     paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm,
-    borderTopWidth: 1, borderTopColor: COLORS.border.light,
-    backgroundColor: COLORS.bg.primary,
+    borderTopWidth: 1, borderTopColor: COLORS.border.light, backgroundColor: COLORS.bg.primary,
   },
   textInput: {
     flex: 1, backgroundColor: COLORS.bg.secondary,
     borderRadius: RADIUS.lg, borderWidth: 1, borderColor: COLORS.border.light,
     paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm,
-    fontSize: 15, color: COLORS.text.primary,
-    maxHeight: 100, minHeight: 44,
+    fontSize: 15, color: COLORS.text.primary, maxHeight: 100, minHeight: 44,
   },
-  sendBtn: {
-    width: 44, height: 44, borderRadius: 22,
-    backgroundColor: COLORS.brand.primary,
-    justifyContent: 'center', alignItems: 'center',
+  sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: COLORS.brand.primary, justifyContent: 'center', alignItems: 'center' },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
+  modalCard: {
+    backgroundColor: COLORS.bg.primary, borderTopLeftRadius: RADIUS.lg, borderTopRightRadius: RADIUS.lg,
+    padding: SPACING.lg, paddingBottom: SPACING.xl, gap: SPACING.sm,
+  },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text.primary },
+  modalText: { fontSize: 14, color: COLORS.text.secondary, lineHeight: 20 },
+  reason: { borderWidth: 1, borderColor: COLORS.border.medium, borderRadius: RADIUS.md, padding: SPACING.sm + 2 },
+  reasonActive: { backgroundColor: COLORS.brand.primary, borderColor: COLORS.brand.primary },
+  reasonText: { fontSize: 14, color: COLORS.text.primary },
+  disputeInput: {
+    minHeight: 80, borderWidth: 1, borderColor: COLORS.border.medium, borderRadius: RADIUS.md,
+    padding: SPACING.sm + 2, fontSize: 14, color: COLORS.text.primary, textAlignVertical: 'top',
   },
 });
