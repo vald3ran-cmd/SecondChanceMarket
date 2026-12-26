@@ -229,3 +229,32 @@ def test_expo_push_removes_dead_tokens(monkeypatch):
     user = run(scenario())
     assert [m["to"] for m in sent] == ["ExponentPushToken[a]", "ExponentPushToken[b]"]
     assert user["push_tokens"] == ["ExponentPushToken[a]"]
+
+
+def test_offers_list_for_both_sides(env):
+    c, fake = env
+    seller, seller_id, buyer, _, lid = setup_pair(c, price=50)
+    offer = c.post(f"/api/listings/{lid}/offers", headers=buyer, json={"amount": 40}).json()
+    assert fake.pushes[-1][3] == {"type": "offer", "chat_id": offer["chat_id"]}
+    got = c.get("/api/offers", headers=seller).json()
+    assert len(got) == 1 and got[0]["received"] and got[0]["can_answer"]
+    assert got[0]["listing_title"] == "Lampada" and got[0]["other_name"] == "Buyer"
+    c.post(f"/api/offers/{offer['id']}/accept", headers=seller)
+    mine = c.get("/api/offers", headers=buyer).json()[0]
+    assert not mine["received"] and mine["can_pay"] and mine["other_name"] == "Seller"
+    stranger, _ = register(c, "Altro", "altro@example.com")
+    assert c.get("/api/offers", headers=stranger).json() == []
+
+
+def test_chat_list_without_offers(env):
+    c, _ = env
+    seller, _, buyer, _, lid = setup_pair(c, price=50)
+    offer = c.post(f"/api/listings/{lid}/offers", headers=buyer, json={"amount": 40}).json()
+    url = "/api/chats?without_offers=true"
+    assert len(c.get("/api/chats", headers=seller).json()) == 1  # older apps
+    assert c.get(url, headers=seller).json() == []
+    c.post(f"/api/chats/{offer['chat_id']}/messages", headers=buyer, json={"text": "Dove si ritira?"})
+    c.post(f"/api/offers/{offer['id']}/accept", headers=seller)
+    chats = c.get(url, headers=seller).json()
+    assert len(chats) == 1 and chats[0]["unread"] is True
+    assert [m["text"] for m in chats[0]["messages"]] == ["Dove si ritira?"]

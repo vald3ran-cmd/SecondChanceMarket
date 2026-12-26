@@ -69,13 +69,25 @@ async def open_listing_chat(listing_id: str, user=Depends(get_confirmed_user)):
     return {"chat_id": chat["id"]}
 
 
+OFFER_MESSAGE_TYPES = ["offer", "offer_update"]
+
+
 @api_router.get("/chats")
-async def get_chats(user=Depends(get_current_user)):
+async def get_chats(without_offers: bool = False, user=Depends(get_current_user)):
+    """without_offers: apps with the Offers page ask only for real conversations and sales.
+    Older apps show offers inside the chat and keep getting everything."""
+    query = {"$or": [{"buyer_id": user["id"]}, {"seller_id": user["id"]}]}
+    if without_offers:
+        query = {"$and": [query, {"$or": [
+            {"transaction_id": {"$ne": None}},
+            {"messages": {"$elemMatch": {"type": {"$nin": OFFER_MESSAGE_TYPES}}}},
+        ]}]}
     chats = await db.chats.find(
-        {"$or": [{"buyer_id": user["id"]}, {"seller_id": user["id"]}]},
-        {"_id": 0, "messages": {"$slice": -1}}
+        query, {"_id": 0, "messages": {"$slice": -20 if without_offers else -1}}
     ).sort([("last_message_at", -1), ("created_at", -1)]).to_list(200)
     for chat in chats:
+        if without_offers:
+            chat["messages"] = [m for m in chat["messages"] if m.get("type") not in OFFER_MESSAGE_TYPES][-1:]
         chat["unread"] = _unread(chat, user["id"])
         chat.pop("read_at", None)
     return chats
@@ -139,6 +151,24 @@ def _public_offer(offer: dict, user: dict) -> dict:
             "can_pay": not is_seller and status == "accepted"}
 
 
+@api_router.get("/offers")
+async def my_offers(user=Depends(get_current_user)):
+    """Offers received and made, newest first, with what the app needs to show them."""
+    offers = await db.offers.find({"$or": [{"seller_id": user["id"]}, {"buyer_id": user["id"]}]},
+                                  {"_id": 0}).sort("created_at", -1).to_list(200)
+    chats = {c["id"]: c async for c in db.chats.find(
+        {"id": {"$in": list({o["chat_id"] for o in offers})}},
+        {"_id": 0, "id": 1, "listing_title": 1, "listing_image": 1, "buyer_name": 1, "seller_name": 1})}
+    result = []
+    for offer in offers:
+        chat = chats.get(offer["chat_id"], {})
+        received = offer["seller_id"] == user["id"]
+        result.append({**_public_offer(offer, user), "received": received,
+                       "listing_title": chat.get("listing_title", ""), "listing_image": chat.get("listing_image"),
+                       "other_name": chat.get("buyer_name" if received else "seller_name", "")})
+    return result
+
+
 async def _offer_for_party(offer_id: str, user: dict) -> dict:
     offer = await db.offers.find_one({"id": offer_id}, {"_id": 0})
     if not offer or user["id"] not in (offer["buyer_id"], offer["seller_id"]):
@@ -180,7 +210,7 @@ async def make_offer(listing_id: str, data: OfferCreate, user=Depends(get_confir
     await _push_message(chat["id"], _chat_message(user["id"], user["name"],
                         f"Offerta: {_euro(amount)} (prezzo {_euro(listing['price'])})", type="offer", offer_id=offer["id"]))
     core.notify(listing["seller_id"], "Nuova offerta", f"{user['name']} offre {_euro(amount)} per \"{listing['title']}\"",
-           {"type": "chat", "chat_id": chat["id"]})
+           {"type": "offer", "chat_id": chat["id"]})
     return _public_offer(offer, user)
 
 
@@ -206,7 +236,7 @@ async def _answer_offer(offer_id: str, user: dict, accept: bool):
     await _push_message(offer["chat_id"], _chat_message("system", "Second Chance Market", text,
                                                         type="offer_update", offer_id=offer_id))
     core.notify(offer["buyer_id"], "Offerta accettata" if accept else "Offerta rifiutata", text,
-           {"type": "chat", "chat_id": offer["chat_id"]})
+           {"type": "offer", "chat_id": offer["chat_id"]})
     return _public_offer(updated, user)
 
 
