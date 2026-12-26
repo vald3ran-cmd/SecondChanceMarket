@@ -313,6 +313,17 @@ export default function ListingDetailScreen() {
         </View>
       )}
 
+      {isOwner && !isSold && (
+        <View style={styles.bottomBar}>
+          <View style={styles.ownerRow}>
+            <TouchableOpacity testID="owner-chats-btn" style={styles.outlineBtn} onPress={() => router.push('/(tabs)/chats')}>
+              <MessageCircle size={16} color={COLORS.brand.primary} strokeWidth={1.8} />
+              <Text style={styles.outlineBtnText}>Vedi offerte e messaggi</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
       {isSold && (
         <View style={styles.bottomBarSold}>
           <Text style={styles.soldBarText}>
@@ -459,6 +470,7 @@ const styles = StyleSheet.create({
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
     borderWidth: 1.5, borderColor: COLORS.brand.primary, borderRadius: RADIUS.full, paddingVertical: 11,
   },
+  ownerRow: { flexDirection: 'row' },
   outlineBtnText: { color: COLORS.brand.primary, fontWeight: '700', fontSize: 14 },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
   modalCard: {

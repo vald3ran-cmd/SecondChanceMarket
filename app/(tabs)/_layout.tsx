@@ -4,9 +4,11 @@ import { View, StyleSheet, Platform } from 'react-native';
 import { Home, Search, PlusCircle, MessageCircle, User } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SHADOW } from '../../src/theme';
+import { useUnreadChats } from '../../src/useUnreadChats';
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
+  const unread = useUnreadChats();
   const bottomPadding = Math.max(insets.bottom, 16);
   
   return (
@@ -54,6 +56,8 @@ export default function TabLayout() {
         name="chats"
         options={{
           title: 'Chat',
+          tabBarBadge: unread > 0 ? unread : undefined,
+          tabBarBadgeStyle: { backgroundColor: COLORS.brand.secondary, color: COLORS.text.inverse },
           tabBarIcon: ({ color, size }) => <MessageCircle size={size} color={color} strokeWidth={1.5} />,
         }}
       />
