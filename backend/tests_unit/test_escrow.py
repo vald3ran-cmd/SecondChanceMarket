@@ -242,3 +242,24 @@ def test_payment_page_has_buyer_email_filled_in(env):
     buyer, _ = register(c, "Buyer", "buyer@example.com")
     sid = c.post("/api/checkout/create", headers=buyer, json={"listing_id": lid}).json()["session_id"]
     assert fake.sessions[sid].kwargs["customer_email"] == "buyer@example.com"
+
+
+def test_live_key_sets_aside_test_seller_accounts(env, monkeypatch):
+    import escrow
+    c, fake = env
+    register(c, "Test", "t@example.com")
+    register(c, "Live", "l@example.com")
+    users = server.db.users
+    run(users.update_one({"email": "t@example.com"}, {"$set": {
+        "stripe_account_id": "acct_test", "stripe_charges_enabled": True}}))
+    run(users.update_one({"email": "l@example.com"}, {"$set": {
+        "stripe_account_id": "acct_live", "stripe_account_live": True, "stripe_charges_enabled": True}}))
+    monkeypatch.setattr(escrow, "STRIPE_API_KEY", "sk_test_x")
+    assert run(escrow.archive_test_connect_accounts()) == 0
+    monkeypatch.setattr(escrow, "STRIPE_API_KEY", "sk_live_x")
+    assert run(escrow.archive_test_connect_accounts()) == 1
+    assert run(escrow.archive_test_connect_accounts()) == 0
+    t = run(users.find_one({"email": "t@example.com"}))
+    assert "stripe_account_id" not in t and t["stripe_test_account_id"] == "acct_test"
+    assert t["stripe_charges_enabled"] is False
+    assert run(users.find_one({"email": "l@example.com"}))["stripe_account_id"] == "acct_live"

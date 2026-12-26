@@ -239,6 +239,23 @@ async def open_dispute(transaction_id: str, data: DisputeCreate, user=Depends(ge
 
 
 # --- Stripe Connect (seller payouts) ---
+def stripe_is_live() -> bool:
+    return (STRIPE_API_KEY or "").startswith(("sk_live_", "rk_live_"))
+
+
+async def archive_test_connect_accounts() -> int:
+    """Test-mode seller accounts do not exist in live mode: once the live key is in use, set them
+    aside so those sellers are asked to configure payments again. No-op with a test key."""
+    if not stripe_is_live():
+        return 0
+    result = await db.users.update_many(
+        {"stripe_account_id": {"$exists": True}, "stripe_account_live": {"$ne": True}},
+        {"$rename": {"stripe_account_id": "stripe_test_account_id"},
+         "$set": {"stripe_charges_enabled": False, "stripe_payouts_enabled": False,
+                  "stripe_details_submitted": False}})
+    return result.modified_count
+
+
 async def _refresh_connect_status(user_id: str, account_id: str) -> dict:
     stripe.api_key = STRIPE_API_KEY
     account = stripe.Account.retrieve(account_id)
@@ -282,7 +299,8 @@ async def stripe_connect_onboard(user=Depends(get_current_user)):
                 metadata={"user_id": user["id"]},
             )
             account_id = account.id
-            await db.users.update_one({"id": user["id"]}, {"$set": {"stripe_account_id": account_id}})
+            await db.users.update_one({"id": user["id"]}, {"$set": {
+                "stripe_account_id": account_id, "stripe_account_live": stripe_is_live()}})
         link = stripe.AccountLink.create(
             account=account_id,
             refresh_url=f"{PUBLIC_BASE_URL}/connect-refresh",

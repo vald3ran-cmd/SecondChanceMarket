@@ -125,6 +125,12 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def startup():
+    try:
+        archived = await escrow.archive_test_connect_accounts()
+        if archived:
+            logger.info(f"Stripe live: {archived} account venditore di prova messi da parte")
+    except Exception as e:
+        logger.error(f"Archiviazione account Stripe di prova fallita: {e}")
     if os.environ.get("DISABLE_BACKGROUND_JOBS") != "1":
         app.state.payout_task = asyncio.create_task(_payout_loop())
     # Index creation must never stop the API from starting (e.g. MongoDB slow or paused).
