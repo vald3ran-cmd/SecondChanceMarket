@@ -31,6 +31,19 @@ const DATINGS = [
   'Anni 2000', 'Anni 2010', 'Recente (dopo 2020)', 'Sconosciuto'
 ];
 
+async function isPaid(sessionId: string, valuationId: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const { status } = await api.checkValuationStatus(sessionId, valuationId);
+      if (status === 'paid') return true;
+    } catch {
+      // network hiccup: try again
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  return false;
+}
+
 export default function ValuationScreen() {
   const router = useRouter();
   const [images, setImages] = useState<string[]>([]);
@@ -98,9 +111,12 @@ export default function ValuationScreen() {
       });
 
       if (response.checkout_url) {
-        const result = await WebBrowser.openBrowserAsync(response.checkout_url);
-        if (result.type === 'cancel') {
-          Alert.alert('Pagamento annullato', 'Puoi riprovare quando vuoi');
+        await WebBrowser.openBrowserAsync(response.checkout_url);
+        // Closing the page says nothing about the payment: ask the server.
+        if (await isPaid(response.session_id, response.valuation_id)) {
+          router.replace(`/valuation-success?session_id=${response.session_id}&valuation_id=${response.valuation_id}`);
+        } else {
+          Alert.alert('Pagamento non risultante', 'Se hai pagato, attendi qualche minuto e controlla in "Le mie valutazioni" prima di riprovare. Se non hai pagato, puoi riprovare quando vuoi.');
         }
       }
     } catch (e: any) {
