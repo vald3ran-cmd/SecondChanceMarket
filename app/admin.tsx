@@ -4,7 +4,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, Trash2, Users, MapPin, Package, ShoppingBag, Search, X, FileText } from 'lucide-react-native';
+import * as WebBrowser from 'expo-web-browser';
+import { ArrowLeft, Trash2, Users, MapPin, Package, ShoppingBag, Search, X, FileText, ShieldAlert, ExternalLink } from 'lucide-react-native';
 import { ScreenBackground } from '../src/components/ScreenBackground';
 import { api } from '../src/api';
 import { COLORS, SPACING, RADIUS, SHADOW, FONTS } from '../src/theme';
@@ -20,6 +21,9 @@ type AdminListing = {
   id: string; title: string; price: number; category: string;
   status: string; created_at: string; seller_name: string; seller_email: string;
 };
+
+// Disputes, refunds and valuations are handled in the web panel, which has its own login.
+const WEB_PANEL_URL = `${process.env.EXPO_PUBLIC_BACKEND_URL}/api/admin-panel`;
 
 export default function AdminScreen() {
   const router = useRouter();
@@ -224,6 +228,19 @@ export default function AdminScreen() {
         </TouchableOpacity>
       </View>
 
+      <TouchableOpacity
+        testID="admin-web-panel-btn"
+        style={styles.webPanelBtn}
+        onPress={() => WebBrowser.openBrowserAsync(WEB_PANEL_URL)}
+      >
+        <ShieldAlert size={20} color={COLORS.brand.primary} strokeWidth={1.5} />
+        <View style={styles.webPanelTextBox}>
+          <Text style={styles.webPanelTitle}>Vendite e contestazioni</Text>
+          <Text style={styles.webPanelHint}>Si apre il pannello web, con accesso separato</Text>
+        </View>
+        <ExternalLink size={18} color={COLORS.text.muted} strokeWidth={1.5} />
+      </TouchableOpacity>
+
       <View style={styles.searchContainer}>
         <View style={styles.searchBox}>
           <Search size={18} color={COLORS.text.muted} strokeWidth={1.5} />
@@ -290,6 +307,14 @@ const styles = StyleSheet.create({
   },
   backBtn: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
   headerTitle: { fontSize: 18, fontFamily: FONTS.bodyBold, color: COLORS.text.primary, flex: 1 },
+  webPanelBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: SPACING.sm,
+    marginHorizontal: SPACING.md, marginBottom: SPACING.sm, padding: SPACING.md,
+    backgroundColor: COLORS.bg.tertiary, borderRadius: RADIUS.md,
+  },
+  webPanelTextBox: { flex: 1 },
+  webPanelTitle: { fontSize: 14, fontFamily: FONTS.bodySemiBold, color: COLORS.text.primary },
+  webPanelHint: { fontSize: 12, color: COLORS.text.muted },
   tabContainer: {
     flexDirection: 'row', paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm,
     gap: SPACING.sm,
