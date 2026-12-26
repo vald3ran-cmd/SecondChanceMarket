@@ -60,7 +60,7 @@ async def create_valuation_checkout(data: ValuationRequest, user=Depends(get_cur
                 'user_id': user["id"],
             }
         )
-        return {"checkout_url": session.url, "valuation_id": valuation_id}
+        return {"checkout_url": session.url, "session_id": session.id, "valuation_id": valuation_id}
     except Exception as e:
         logger.error(f"Stripe valuation checkout failed: {e}")
         await db.valuations.delete_one({"id": valuation_id})

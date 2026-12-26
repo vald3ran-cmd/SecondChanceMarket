@@ -90,14 +90,14 @@ async def valuation_cancel_page():
 async def connect_return_page():
     return _return_page("Pagamenti configurati",
                         "Grazie! Chiudi questa pagina e torna all'app: lì vedrai se Stripe ha bisogno di altri dati.",
-                        "secondchancemarket://profile")
+                        "secondchancemarket://earnings")
 
 
 @app.get("/connect-refresh", response_class=HTMLResponse)
 async def connect_refresh_page():
     return _return_page("Link scaduto",
-                        "Il link per configurare i pagamenti è scaduto. Torna all'app e premi di nuovo \"Ricevi pagamenti\".",
-                        "secondchancemarket://profile")
+                        "Il link per configurare i pagamenti è scaduto. Torna all'app e apri di nuovo \"Incassi e pagamenti\".",
+                        "secondchancemarket://earnings")
 
 
 @app.get("/verify-email", response_class=HTMLResponse)
