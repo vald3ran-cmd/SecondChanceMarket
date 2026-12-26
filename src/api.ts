@@ -115,13 +115,14 @@ export const api = {
     request(`/transactions/${id}/dispute`, { method: 'POST', body: JSON.stringify({ reason, description }) }),
 
   // Chats
-  getChats: () => request('/chats'),
+  getChats: () => request('/chats?without_offers=true'),
   getChat: (id: string) => request(`/chats/${id}`),
   openListingChat: (listingId: string) => request(`/listings/${listingId}/chat`, { method: 'POST' }),
   sendMessage: (chatId: string, text: string) =>
     request(`/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
 
   // Offers
+  getOffers: () => request('/offers'),
   makeOffer: (listingId: string, amount: number) =>
     request(`/listings/${listingId}/offers`, { method: 'POST', body: JSON.stringify({ amount }) }),
   acceptOffer: (offerId: string) => request(`/offers/${offerId}/accept`, { method: 'POST' }),

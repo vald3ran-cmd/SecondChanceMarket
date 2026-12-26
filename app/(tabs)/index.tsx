@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { MapPin, Package, Euro } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
+import { OffersBanner } from '../../src/components/OffersBanner';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
@@ -198,6 +199,7 @@ export default function HomeScreen() {
               />
             </View>
 
+            <OffersBanner />
             {!user && (
               <TouchableOpacity
                 testID="login-banner"

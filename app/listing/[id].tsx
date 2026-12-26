@@ -136,9 +136,10 @@ export default function ListingDetailScreen() {
     }
     setSendingOffer(true);
     try {
-      const offer = await api.makeOffer(listing.id, Math.round(amount * 100) / 100);
+      await api.makeOffer(listing.id, Math.round(amount * 100) / 100);
       setOfferVisible(false);
-      router.push(`/chat/${offer.chat_id}`);
+      Alert.alert('Offerta inviata', 'Il venditore ha 48 ore per rispondere. Ti avvisiamo appena lo fa.');
+      router.push('/offers');
     } catch (e: any) {
       Alert.alert('Errore', e.message || 'Offerta non inviata');
     } finally {
@@ -316,9 +317,9 @@ export default function ListingDetailScreen() {
       {isOwner && !isSold && (
         <View style={styles.bottomBar}>
           <View style={styles.ownerRow}>
-            <TouchableOpacity testID="owner-chats-btn" style={styles.outlineBtn} onPress={() => router.push('/(tabs)/chats')}>
-              <MessageCircle size={16} color={COLORS.brand.primary} strokeWidth={1.8} />
-              <Text style={styles.outlineBtnText}>Vedi offerte e messaggi</Text>
+            <TouchableOpacity testID="owner-offers-btn" style={styles.outlineBtn} onPress={() => router.push('/offers')}>
+              <HandCoins size={16} color={COLORS.brand.primary} strokeWidth={1.8} />
+              <Text style={styles.outlineBtnText}>Vedi le offerte ricevute</Text>
             </TouchableOpacity>
           </View>
         </View>

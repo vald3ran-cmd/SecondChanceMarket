@@ -6,6 +6,7 @@ import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../src/auth';
+import { ActivityProvider } from '../src/activity';
 import { LanguageProvider } from '../src/i18n/LanguageContext';
 import { COLORS } from '../src/theme';
 
@@ -21,7 +22,8 @@ function NotificationRouter() {
       handled.current = response.notification.request.identifier;
       const data: any = response.notification.request.content.data;
       if (!data) return;
-      if (data.chat_id) router.push(`/chat/${data.chat_id}`);
+      if (data.type === 'offer') router.push('/offers');
+      else if (data.chat_id) router.push(`/chat/${data.chat_id}`);
       else if (data.type === 'earnings') router.push('/earnings');
       else if (data.type === 'transaction') router.push('/(tabs)/chats');
     }
@@ -55,32 +57,35 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <LanguageProvider>
         <AuthProvider>
-          <StatusBar style="dark" />
-          <NotificationRouter />
-          <InAppBrowserCloser />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: COLORS.bg.primary },
-              animation: 'slide_from_right',
-            }}
-          >
-            <Stack.Screen name="index" />
-            <Stack.Screen name="login" />
-            <Stack.Screen name="register" />
-            <Stack.Screen name="reset-password" />
-            <Stack.Screen name="privacy" />
-            <Stack.Screen name="rules" />
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="listing/[id]" />
-            <Stack.Screen name="listing/edit" />
-            <Stack.Screen name="listing/my-listings" />
-            <Stack.Screen name="admin" />
-            <Stack.Screen name="payment-success" />
-            <Stack.Screen name="payment-cancel" />
-            <Stack.Screen name="earnings" />
-            <Stack.Screen name="chat/[id]" />
-          </Stack>
+          <ActivityProvider>
+            <StatusBar style="dark" />
+            <NotificationRouter />
+            <InAppBrowserCloser />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: COLORS.bg.primary },
+                animation: 'slide_from_right',
+              }}
+            >
+              <Stack.Screen name="index" />
+              <Stack.Screen name="login" />
+              <Stack.Screen name="register" />
+              <Stack.Screen name="reset-password" />
+              <Stack.Screen name="privacy" />
+              <Stack.Screen name="rules" />
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="listing/[id]" />
+              <Stack.Screen name="listing/edit" />
+              <Stack.Screen name="listing/my-listings" />
+              <Stack.Screen name="admin" />
+              <Stack.Screen name="payment-success" />
+              <Stack.Screen name="payment-cancel" />
+              <Stack.Screen name="earnings" />
+              <Stack.Screen name="offers" />
+              <Stack.Screen name="chat/[id]" />
+            </Stack>
+          </ActivityProvider>
         </AuthProvider>
       </LanguageProvider>
     </SafeAreaProvider>

@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MessageCircle, ChevronRight } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
+import { OffersBanner } from '../../src/components/OffersBanner';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
@@ -96,7 +97,8 @@ export default function ChatsScreen() {
       <Watermark />
       <View style={styles.container}>
         <Text style={styles.pageTitle}>Chat</Text>
-        <Text style={styles.pageSubtitle}>Domande, offerte e ritiri</Text>
+        <Text style={styles.pageSubtitle}>Domande e ritiri</Text>
+        <OffersBanner />
 
         {loading ? (
           <ActivityIndicator size="large" color={COLORS.brand.primary} style={{ marginTop: SPACING.xl }} />

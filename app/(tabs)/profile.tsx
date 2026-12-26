@@ -5,7 +5,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
-  MapPin, LogOut, Package, ShoppingBag, Clock, ChevronRight, Users, Shield, BookOpen, Camera, Navigation, Globe, Building2, Languages, X, Check, Wallet
+  MapPin, LogOut, Package, ShoppingBag, Clock, ChevronRight, Users, Shield, BookOpen, Camera, Navigation, Globe, Building2, Languages, X, Check, Wallet, HandCoins
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -298,6 +298,18 @@ export default function ProfileScreen() {
               <Package size={20} color={COLORS.brand.primary} strokeWidth={1.5} />
             </View>
             <Text style={styles.menuText}>{t('profile.myListings')}</Text>
+            <ChevronRight size={18} color={COLORS.text.muted} strokeWidth={1.5} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            testID="offers-btn"
+            style={styles.menuItem}
+            onPress={() => router.push('/offers')}
+          >
+            <View style={styles.menuIcon}>
+              <HandCoins size={20} color={COLORS.brand.primary} strokeWidth={1.5} />
+            </View>
+            <Text style={styles.menuText}>Offerte</Text>
             <ChevronRight size={18} color={COLORS.text.muted} strokeWidth={1.5} />
           </TouchableOpacity>
 
