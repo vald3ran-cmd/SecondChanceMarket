@@ -140,6 +140,7 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
                 'quantity': 1,
             }],
             mode='payment',
+            customer_email=user["email"],
             payment_intent_data=payment_intent_data,
             success_url=success_url,
             cancel_url=cancel_url,

@@ -53,6 +53,7 @@ async def create_valuation_checkout(data: ValuationRequest, user=Depends(get_cur
                 'quantity': 1,
             }],
             mode='payment',
+            customer_email=user["email"],
             success_url=f"{PUBLIC_BASE_URL}/valuation-success?session_id={{CHECKOUT_SESSION_ID}}&valuation_id={valuation_id}",
             cancel_url=f"{PUBLIC_BASE_URL}/valuation-cancel?valuation_id={valuation_id}",
             metadata={

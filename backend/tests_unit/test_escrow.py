@@ -233,3 +233,12 @@ def test_failed_auto_release_stays_handed_over_and_retries(env):
     fake.fail_transfer = False
     assert run(server.release_due_payouts()) == 1
     assert c.get(f"/api/transactions/{tx_id}", headers=seller).json()["payout_status"] == "released"
+
+
+def test_payment_page_has_buyer_email_filled_in(env):
+    c, fake = env
+    seller, _ = register(c, "Seller", "seller@example.com")
+    lid = make_listing(c, seller)
+    buyer, _ = register(c, "Buyer", "buyer@example.com")
+    sid = c.post("/api/checkout/create", headers=buyer, json={"listing_id": lid}).json()["session_id"]
+    assert fake.sessions[sid].kwargs["customer_email"] == "buyer@example.com"
