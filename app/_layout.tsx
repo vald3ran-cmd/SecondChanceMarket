@@ -1,4 +1,6 @@
 import React, { useEffect, useRef } from 'react';
+import { Linking, Platform } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { Stack, useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
@@ -35,6 +37,19 @@ function NotificationRouter() {
   return null;
 }
 
+// "Torna all'app" on our web pages opens a secondchancemarket:// link. On iOS the in-app browser
+// stays on top of the app when that happens: close it, otherwise the button seems to do nothing.
+function InAppBrowserCloser() {
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    const subscription = Linking.addEventListener('url', () => {
+      Promise.resolve(WebBrowser.dismissBrowser()).catch(() => {});
+    });
+    return () => subscription.remove();
+  }, []);
+  return null;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
@@ -42,6 +57,7 @@ export default function RootLayout() {
         <AuthProvider>
           <StatusBar style="dark" />
           <NotificationRouter />
+          <InAppBrowserCloser />
           <Stack
             screenOptions={{
               headerShown: false,
