@@ -143,11 +143,14 @@ async def startup():
 
 @app.get("/api/health")
 async def health():
+    # Which commit is running and whether Stripe uses the live key (never the key itself).
+    info = {"version": os.environ.get("RENDER_GIT_COMMIT", "")[:7],
+            "payments": "live" if escrow.stripe_is_live() else "test"}
     try:
         await db.command("ping")
-        return {"status": "ok", "database": "ok"}
+        return {"status": "ok", "database": "ok", **info}
     except Exception:
-        return {"status": "degraded", "database": "unreachable"}
+        return {"status": "degraded", "database": "unreachable", **info}
 
 
 async def _create_indexes():
