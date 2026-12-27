@@ -247,6 +247,7 @@ export default function CreateScreen() {
             onChangeText={setPrice}
             keyboardType="decimal-pad"
           />
+          <Text style={styles.priceHint}>Incassi tutto il prezzo. Chi compra paga in più 0,70 € + 5% di protezione acquisti.</Text>
 
           {/* Category */}
           <Text style={styles.label}>Categoria</Text>
@@ -334,6 +335,7 @@ const styles = StyleSheet.create({
   scroll: { padding: SPACING.lg },
   pageTitle: { fontSize: 24, fontFamily: FONTS.heading, color: COLORS.text.primary },
   pageSubtitle: { fontSize: 14, fontFamily: FONTS.body, color: COLORS.text.secondary, marginTop: SPACING.xs, marginBottom: SPACING.lg },
+  priceHint: { fontSize: 12, lineHeight: 17, color: COLORS.text.secondary, marginTop: SPACING.xs, marginBottom: SPACING.md },
   label: {
     fontSize: 13, fontFamily: FONTS.bodySemiBold, color: COLORS.text.secondary,
     textTransform: 'uppercase', letterSpacing: 0.5,

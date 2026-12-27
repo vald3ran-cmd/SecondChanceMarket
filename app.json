@@ -69,6 +69,14 @@
           "microphonePermission": false
         }
       ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Serve per mostrarti gli annunci più vicini a te e indicare la tua zona",
+          "locationAlwaysPermission": false,
+          "locationAlwaysAndWhenInUsePermission": false
+        }
+      ],
       "expo-localization"
     ],
     "experiments": {

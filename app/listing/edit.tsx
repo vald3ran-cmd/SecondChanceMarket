@@ -264,6 +264,7 @@ export default function EditListingScreen() {
             placeholderTextColor={COLORS.text.muted}
             keyboardType="decimal-pad"
           />
+          <Text style={styles.priceHint}>Incassi tutto il prezzo. Chi compra paga in più 0,70 € + 5% di protezione acquisti.</Text>
 
           {/* Category */}
           <Text style={styles.label}>Categoria</Text>
@@ -332,6 +333,7 @@ const styles = StyleSheet.create({
   scroll: {
     padding: SPACING.lg,
   },
+  priceHint: { fontSize: 12, lineHeight: 17, color: COLORS.text.secondary, marginTop: SPACING.xs, marginBottom: SPACING.md },
   label: {
     fontSize: 14,
     fontFamily: FONTS.bodySemiBold,

@@ -8,6 +8,7 @@ import { ArrowLeft, HandCoins } from 'lucide-react-native';
 import { api } from '../src/api';
 import { needsAction, OfferItem, useActivity } from '../src/activity';
 import { euro, payListing } from '../src/checkout';
+import { buyerFee, totalForBuyer } from '../src/fees';
 import { COLORS, FONTS, RADIUS, SHADOW, SPACING } from '../src/theme';
 
 const STATUS: Record<string, string> = {
@@ -42,7 +43,7 @@ export default function OffersScreen() {
 
   function accept(offer: OfferItem) {
     Alert.alert('Accetti l\'offerta?',
-      `${offer.other_name} potrà comprare a ${euro(offer.amount)} entro 24 ore. Riceverai ${euro(offer.amount * 0.95)} (meno il 5%).`,
+      `${offer.other_name} potrà comprare a ${euro(offer.amount)} entro 24 ore. Riceverai tutto l'importo.`,
       [{ text: 'Annulla', style: 'cancel' },
        { text: 'Accetta', onPress: () => run(offer.id, () => api.acceptOffer(offer.id)) }]);
   }
@@ -79,6 +80,11 @@ export default function OffersScreen() {
             : offer.can_pay ? `Accettata: paga entro il ${deadline(offer.expires_at)}`
               : STATUS[offer.status] || offer.status}
         </Text>
+        {offer.can_pay && (
+          <Text style={styles.status}>
+            {euro(offer.amount)} + {euro(buyerFee(offer.amount))} di protezione acquisti
+          </Text>
+        )}
         {loading ? <ActivityIndicator color={COLORS.brand.primary} style={styles.actions} /> : (
           <>
             {offer.can_answer && (
@@ -95,7 +101,7 @@ export default function OffersScreen() {
             {offer.can_pay && (
               <View style={styles.actions}>
                 <TouchableOpacity testID="pay-offer-btn" style={[styles.btn, styles.btnPay]} disabled={!!busy} onPress={() => pay(offer)}>
-                  <Text style={styles.btnText}>Paga {euro(offer.amount)}</Text>
+                  <Text style={styles.btnText}>Paga {euro(totalForBuyer(offer.amount))}</Text>
                 </TouchableOpacity>
               </View>
             )}

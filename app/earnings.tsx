@@ -73,7 +73,6 @@ export default function EarningsScreen() {
   }
 
   const ready = status?.ready;
-  const rate = Math.round((status?.commission_rate ?? 0.05) * 100);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -100,8 +99,8 @@ export default function EarningsScreen() {
               : 'Per pubblicare annunci e ricevere i soldi delle vendite inserisci i tuoi dati e il tuo IBAN su Stripe, il servizio di pagamento sicuro che usiamo. Serve una sola volta.'}
           </Text>
           <Text style={styles.cardText}>
-            Pubblicare è gratis. Tratteniamo il {rate}% solo quando vendi, costi del pagamento inclusi.
-            Chi compra paga solo il prezzo. Ricevi il denaro quando l’acquirente conferma il ritiro, oppure
+            Pubblicare è gratis e quando vendi incassi tutto il prezzo: la protezione acquisti la paga chi compra.
+            Ricevi il denaro quando l’acquirente conferma il ritiro, oppure
             in automatico {earnings?.auto_release_days ?? 3} giorni dopo che hai segnato la consegna.
           </Text>
           <TouchableOpacity
@@ -123,10 +122,12 @@ export default function EarningsScreen() {
             <Text style={styles.summaryValue}>{(earnings?.total_sales ?? 0).toFixed(2)} €</Text>
             <Text style={styles.summaryLabel}>Venduto</Text>
           </View>
-          <View style={styles.summaryItem}>
-            <Text style={styles.summaryValue}>{(earnings?.total_commission ?? 0).toFixed(2)} €</Text>
-            <Text style={styles.summaryLabel}>Commissioni</Text>
-          </View>
+          {(earnings?.total_commission ?? 0) > 0 && (
+            <View style={styles.summaryItem}>
+              <Text style={styles.summaryValue}>{earnings.total_commission.toFixed(2)} €</Text>
+              <Text style={styles.summaryLabel}>Commissioni</Text>
+            </View>
+          )}
           <View style={styles.summaryItem}>
             <Text style={styles.summaryValue}>{(earnings?.pending ?? 0).toFixed(2)} €</Text>
             <Text style={styles.summaryLabel}>In custodia</Text>
@@ -144,7 +145,7 @@ export default function EarningsScreen() {
             <View key={s.transaction_id} style={styles.sale}>
               <Text style={styles.saleTitle}>{s.listing_title}</Text>
               <Text style={styles.saleLine}>
-                Prezzo {s.price.toFixed(2)} € · commissione {s.commission.toFixed(2)} €
+                Prezzo {s.price.toFixed(2)} €{s.commission > 0 ? ` · commissione ${s.commission.toFixed(2)} €` : ''}
               </Text>
               <View style={[styles.row, { justifyContent: 'space-between' }]}>
                 <Text style={styles.saleNet}>Ricevi {s.seller_net.toFixed(2)} €</Text>

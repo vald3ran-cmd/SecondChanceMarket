@@ -6,23 +6,25 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  ArrowLeft, MapPin, Tag, Shield, Clock, CreditCard, Edit3, MessageCircle, HandCoins, MoreHorizontal, X
+  ArrowLeft, ChevronRight, MapPin, Tag, Shield, Clock, CreditCard, Edit3, MessageCircle, HandCoins, MoreHorizontal, X
 } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
+import { RatingLine } from '../../src/components/RatingLine';
 import { ConfirmEmailBanner } from '../../src/components/ConfirmEmailBanner';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
 import { payListing, euro } from '../../src/checkout';
+import { buyerFee, totalForBuyer } from '../../src/fees';
 import { showSafetyMenu } from '../../src/safety';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../../src/theme';
 
 const { width } = Dimensions.get('window');
-const COMMISSION_RATE = 0.05;
 
 type Listing = {
   id: string; title: string; description: string; price: number;
   category: string; condition: string; images: string[]; thumbnails?: string[];
   seller_id: string; seller_name: string; seller_neighborhood: string;
+  seller_rating_avg?: number; seller_rating_count?: number;
   status: string; created_at: string;
 };
 
@@ -118,6 +120,8 @@ export default function ListingDetailScreen() {
     }
   }
 
+  const offerValue = parseFloat(offerAmount.replace(',', '.'));
+
   function openOffer() {
     if (!listing || !requireLogin()) return;
     setOfferAmount('');
@@ -126,7 +130,7 @@ export default function ListingDetailScreen() {
 
   async function sendOffer() {
     if (!listing) return;
-    const amount = parseFloat(offerAmount.replace(',', '.'));
+    const amount = offerValue;
     if (!isFinite(amount) || amount < 1) {
       Alert.alert('Offerta non valida', 'Inserisci un importo di almeno 1 €.');
       return;
@@ -169,7 +173,7 @@ export default function ListingDetailScreen() {
   const initial = listing.title.charAt(0).toUpperCase();
   const timeAgo = getTimeAgo(listing.created_at);
   const photos = (listing.images || []).filter(Boolean);
-  const sellerNet = listing.price - Math.round(listing.price * COMMISSION_RATE * 100) / 100;
+  const total = totalForBuyer(listing.price);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -245,6 +249,10 @@ export default function ListingDetailScreen() {
             </View>
           </View>
 
+          {!isOwner && !isSold && (
+            <Text testID="listing-total" style={styles.totalLine}>{euro(total)} in totale, protezione acquisti inclusa</Text>
+          )}
+
           <Text style={styles.title}>{listing.title}</Text>
 
           <View style={styles.metaRow}>
@@ -266,32 +274,39 @@ export default function ListingDetailScreen() {
           <View style={styles.divider} />
 
           <Text style={styles.sectionLabel}>Venditore</Text>
-          <View style={styles.sellerCard}>
+          <TouchableOpacity
+            testID="listing-seller-btn"
+            accessibilityLabel={`Vedi il profilo di ${listing.seller_name}`}
+            style={styles.sellerCard}
+            onPress={() => router.push(`/seller/${listing.seller_id}`)}
+          >
             <View style={styles.sellerAvatar}>
               <Text style={styles.sellerInitial}>{listing.seller_name.charAt(0).toUpperCase()}</Text>
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.sellerName}>{listing.seller_name}</Text>
+              <RatingLine avg={listing.seller_rating_avg} count={listing.seller_rating_count} />
               <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
                 <MapPin size={12} color={COLORS.brand.primary} strokeWidth={1.5} />
                 <Text style={styles.sellerLocation}>{listing.seller_neighborhood || 'Zona locale'}</Text>
               </View>
             </View>
-          </View>
+            <ChevronRight size={20} color={COLORS.text.secondary} strokeWidth={1.5} />
+          </TouchableOpacity>
 
           {!isOwner && !isSold && (
             <View style={styles.commissionInfo}>
-              <Text style={styles.commissionLabel}>Pagamento protetto</Text>
+              <Text style={styles.commissionLabel}>Protezione acquisti: {euro(buyerFee(listing.price))}</Text>
               <Text style={styles.protectText}>
-                Paghi solo il prezzo dell’oggetto. Il venditore riceve i soldi dopo che hai ritirato l’oggetto:
-                se non è come descritto puoi segnalarlo e ti rimborsiamo.
+                È già nel totale di {euro(total)} (0,70 € + 5% del prezzo). Il venditore riceve i soldi dopo che hai
+                ritirato l’oggetto: se non è come descritto puoi segnalarlo e, se hai ragione, ti rimborsiamo tutto.
               </Text>
             </View>
           )}
           {isOwner && !isSold && (
             <View style={styles.commissionInfo}>
-              <Text style={styles.commissionLabel}>Commissione SCM 5%, solo a vendita conclusa</Text>
-              <Text style={styles.commissionTotal}>Riceverai: {euro(sellerNet)}</Text>
+              <Text style={styles.commissionLabel}>Vendi senza trattenute</Text>
+              <Text style={styles.commissionTotal}>Riceverai: {euro(listing.price)}</Text>
               <Text style={styles.protectText}>Il pagamento ti arriva dopo la consegna, quando l’acquirente conferma il ritiro.</Text>
             </View>
           )}
@@ -323,7 +338,7 @@ export default function ListingDetailScreen() {
             ) : (
               <>
                 <CreditCard size={18} color={COLORS.text.inverse} strokeWidth={1.5} />
-                <Text style={styles.purchaseBtnText}>Compra a {euro(listing.price)}</Text>
+                <Text style={styles.purchaseBtnText}>Compra a {euro(total)}</Text>
               </>
             )}
           </TouchableOpacity>
@@ -362,6 +377,7 @@ export default function ListingDetailScreen() {
             </View>
             <Text style={styles.modalText}>
               Prezzo richiesto: {euro(listing.price)}. Il venditore ha 48 ore per rispondere; se accetta, avrai 24 ore per pagare.
+              Al prezzo concordato si aggiunge la protezione acquisti (0,70 € + 5%).
             </Text>
             <View style={styles.amountRow}>
               <TextInput
@@ -376,6 +392,9 @@ export default function ListingDetailScreen() {
               />
               <Text style={styles.amountEuro}>€</Text>
             </View>
+            {offerValue >= 1 && (
+              <Text testID="offer-total" style={styles.offerTotal}>Totale per te se accetta: {euro(totalForBuyer(offerValue))}</Text>
+            )}
             <TouchableOpacity
               testID="send-offer-btn"
               style={[styles.purchaseBtn, { justifyContent: 'center' }, sendingOffer && { opacity: 0.6 }]}
@@ -562,6 +581,8 @@ const styles = StyleSheet.create({
     padding: SPACING.md, marginTop: SPACING.lg,
     borderWidth: 1, borderColor: COLORS.brand.primary + '20',
   },
+  totalLine: { fontSize: 14, color: COLORS.text.secondary, marginTop: 2, marginBottom: SPACING.sm },
+  offerTotal: { fontSize: 14, fontWeight: '600', color: COLORS.text.primary, marginBottom: SPACING.md },
   commissionLabel: { fontSize: 13, color: COLORS.text.secondary },
   commissionTotal: { fontSize: 16, fontWeight: '700', color: COLORS.brand.primary, marginTop: SPACING.xs },
   bottomBar: {

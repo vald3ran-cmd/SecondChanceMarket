@@ -100,9 +100,9 @@ export const api = {
   deleteListing: (id: string) =>
     request(`/listings/${id}`, { method: 'DELETE' }),
 
-  // Stripe Checkout (offer_id: pay the price of an accepted offer)
+  // Stripe Checkout (offer_id: pay the price of an accepted offer). buyer_fee_shown: this app shows the total with the fee.
   createCheckout: (listing_id: string, offer_id?: string) =>
-    request('/checkout/create', { method: 'POST', body: JSON.stringify({ listing_id, offer_id }) }),
+    request('/checkout/create', { method: 'POST', body: JSON.stringify({ listing_id, offer_id, buyer_fee_shown: true }) }),
   checkPaymentStatus: (session_id: string) =>
     request(`/checkout/status/${session_id}`),
 

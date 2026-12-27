@@ -1,21 +1,20 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput,
-  ActivityIndicator, Dimensions, ScrollView
+  ActivityIndicator, ScrollView
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 import {
-  Search as SearchIcon, MapPin, SlidersHorizontal, X,
+  Search as SearchIcon, SlidersHorizontal, X,
   Smartphone, Shirt, Armchair, Bike, BookOpen, Package
 } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
+import { ListingCard, ListingItem } from '../../src/components/ListingCard';
+import { ScopeToggle } from '../../src/components/ScopeToggle';
+import { useSearchArea } from '../../src/searchArea';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { api } from '../../src/api';
-import { COLORS, SPACING, RADIUS, SHADOW, CONDITIONS, FONTS } from '../../src/theme';
-
-const { width } = Dimensions.get('window');
-const CARD_WIDTH = (width - SPACING.lg * 2 - SPACING.md) / 2;
+import { COLORS, SPACING, RADIUS, CONDITIONS, FONTS } from '../../src/theme';
 
 const CATEGORY_ICONS: Record<string, any> = {
   'Elettronica': Smartphone, 'Abbigliamento': Shirt, 'Casa & Arredamento': Armchair,
@@ -23,15 +22,10 @@ const CATEGORY_ICONS: Record<string, any> = {
 };
 const ALL_CATEGORIES = ['Elettronica', 'Abbigliamento', 'Casa & Arredamento', 'Sport & Tempo Libero', 'Libri & Media', 'Altro'];
 
-type Listing = {
-  id: string; title: string; price: number; category: string;
-  condition: string; images: string[]; seller_name: string; seller_neighborhood: string;
-};
-
 export default function SearchScreen() {
-  const router = useRouter();
+  const { scope, setScope, areaParams, locating } = useSearchArea();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Listing[]>([]);
+  const [results, setResults] = useState<ListingItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -44,7 +38,7 @@ export default function SearchScreen() {
     setLoading(true);
     setSearched(true);
     try {
-      const params: Record<string, any> = {};
+      const params: Record<string, any> = areaParams();
       if (query.trim()) params.search = query.trim();
       if (selectedCategory) params.category = selectedCategory;
       if (minPrice) params.min_price = parseFloat(minPrice);
@@ -57,7 +51,17 @@ export default function SearchScreen() {
     } finally {
       setLoading(false);
     }
-  }, [query, selectedCategory, minPrice, maxPrice, selectedCondition]);
+  }, [query, selectedCategory, minPrice, maxPrice, selectedCondition, areaParams]);
+
+  // Changing the area repeats the search already on screen.
+  const searchRef = useRef(doSearch);
+  searchRef.current = doSearch;
+  const lastArea = useRef(areaParams);
+  useEffect(() => {
+    if (lastArea.current === areaParams) return;
+    lastArea.current = areaParams;
+    if (searched) searchRef.current();
+  }, [areaParams, searched]);
 
   function clearFilters() {
     setSelectedCategory(null);
@@ -67,33 +71,6 @@ export default function SearchScreen() {
   }
 
   const hasFilters = selectedCategory || minPrice || maxPrice || selectedCondition;
-
-  function renderCard({ item }: { item: Listing }) {
-    const initial = item.title.charAt(0).toUpperCase();
-    return (
-      <TouchableOpacity
-        testID={`search-result-${item.id}`}
-        style={styles.card}
-        onPress={() => router.push(`/listing/${item.id}`)}
-        activeOpacity={0.8}
-      >
-        <View style={styles.cardImage}>
-          <Text style={styles.cardInitial}>{initial}</Text>
-          <View style={styles.conditionBadge}>
-            <Text style={styles.conditionText}>{item.condition}</Text>
-          </View>
-        </View>
-        <View style={styles.cardBody}>
-          <Text style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
-          <Text style={styles.cardPrice}>{item.price.toFixed(2)} €</Text>
-          <View style={styles.cardFooter}>
-            <MapPin size={12} color={COLORS.text.muted} strokeWidth={1.5} />
-            <Text style={styles.cardLocation} numberOfLines={1}>{item.seller_neighborhood || 'Vicino'}</Text>
-          </View>
-        </View>
-      </TouchableOpacity>
-    );
-  }
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -129,6 +106,8 @@ export default function SearchScreen() {
             <SlidersHorizontal size={20} color={showFilters ? COLORS.text.inverse : COLORS.brand.primary} strokeWidth={1.5} />
           </TouchableOpacity>
         </View>
+
+        <ScopeToggle scope={scope} onChange={setScope} locating={locating} />
 
         {showFilters && (
           <View style={styles.filtersPanel}>
@@ -219,18 +198,18 @@ export default function SearchScreen() {
             numColumns={2}
             columnWrapperStyle={styles.row}
             contentContainerStyle={styles.listContent}
-            renderItem={renderCard}
+            renderItem={({ item }) => <ListingCard item={item} testID={`search-result-${item.id}`} />}
             ListEmptyComponent={searched ? (
               <View style={styles.emptyContainer}>
                 <SearchIcon size={48} color={COLORS.text.muted} strokeWidth={1} />
                 <Text style={styles.emptyText}>Nessun risultato</Text>
-                <Text style={styles.emptySubtext}>Prova a modificare la ricerca</Text>
+                <Text style={styles.emptySubtext}>{scope === 'near' ? 'Prova a cercare in tutta Italia' : 'Prova a modificare la ricerca'}</Text>
               </View>
             ) : (
               <View style={styles.emptyContainer}>
                 <SearchIcon size={48} color={COLORS.text.muted} strokeWidth={1} />
                 <Text style={styles.emptyText}>Cerca nel mercatino</Text>
-                <Text style={styles.emptySubtext}>Trova oggetti nella tua zona</Text>
+                <Text style={styles.emptySubtext}>Trova oggetti vicino a te o in tutta Italia</Text>
               </View>
             )}
           />
@@ -303,29 +282,6 @@ const styles = StyleSheet.create({
   searchButtonText: { color: COLORS.text.inverse, fontWeight: '700', fontSize: 15 },
   row: { justifyContent: 'space-between' },
   listContent: { paddingBottom: 100 },
-  card: {
-    width: CARD_WIDTH, backgroundColor: COLORS.bg.primary,
-    borderRadius: RADIUS.md, marginBottom: SPACING.md,
-    borderWidth: 1, borderColor: COLORS.border.light, ...SHADOW.soft,
-  },
-  cardImage: {
-    width: '100%', height: CARD_WIDTH * 0.85,
-    borderTopLeftRadius: RADIUS.md, borderTopRightRadius: RADIUS.md,
-    overflow: 'hidden', backgroundColor: COLORS.bg.tertiary,
-    justifyContent: 'center', alignItems: 'center',
-  },
-  cardInitial: { fontSize: 36, fontWeight: '700', color: COLORS.brand.primaryLight },
-  conditionBadge: {
-    position: 'absolute', top: SPACING.sm, left: SPACING.sm,
-    backgroundColor: COLORS.bg.modal, borderRadius: RADIUS.sm,
-    paddingHorizontal: SPACING.sm, paddingVertical: 2,
-  },
-  conditionText: { fontSize: 10, color: COLORS.text.secondary, fontWeight: '600' },
-  cardBody: { padding: SPACING.sm },
-  cardTitle: { fontSize: 14, fontWeight: '600', color: COLORS.text.primary },
-  cardPrice: { fontSize: 16, fontWeight: '700', color: COLORS.brand.secondary, marginTop: 2 },
-  cardFooter: { flexDirection: 'row', alignItems: 'center', marginTop: SPACING.xs },
-  cardLocation: { fontSize: 11, color: COLORS.text.muted, marginLeft: 3, flex: 1 },
   emptyContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: SPACING.xxl },
   emptyText: { fontSize: 16, fontWeight: '600', color: COLORS.text.secondary, marginTop: SPACING.md },
   emptySubtext: { fontSize: 13, color: COLORS.text.muted, marginTop: SPACING.xs },

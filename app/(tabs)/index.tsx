@@ -1,20 +1,20 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl,
-  ActivityIndicator, Dimensions, ScrollView, Image
+  ActivityIndicator, ScrollView, Image
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { MapPin, Package, Euro } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
 import { OffersBanner } from '../../src/components/OffersBanner';
+import { ListingCard, ListingItem } from '../../src/components/ListingCard';
+import { ScopeToggle } from '../../src/components/ScopeToggle';
+import { useSearchArea } from '../../src/searchArea';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
-import { COLORS, SPACING, RADIUS, SHADOW, FONTS } from '../../src/theme';
-
-const { width } = Dimensions.get('window');
-const CARD_WIDTH = (width - SPACING.lg * 2 - SPACING.md) / 2;
+import { COLORS, SPACING, RADIUS, FONTS } from '../../src/theme';
 
 const CATEGORY_IMAGES: Record<string, any> = {
   'Elettronica': require('../../assets/categories/elettronica.png'),
@@ -25,16 +25,11 @@ const CATEGORY_IMAGES: Record<string, any> = {
   'Altro': require('../../assets/categories/altro.png'),
 };
 
-type Listing = {
-  id: string; title: string; price: number; category: string;
-  condition: string; images: string[]; seller_name: string; seller_neighborhood: string;
-  created_at: string;
-};
-
 export default function HomeScreen() {
   const { user } = useAuth();
   const router = useRouter();
-  const [listings, setListings] = useState<Listing[]>([]);
+  const { scope, setScope, areaParams, locating } = useSearchArea();
+  const [listings, setListings] = useState<ListingItem[]>([]);
   const [categories, setCategories] = useState<{ name: string; count: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -48,7 +43,7 @@ export default function HomeScreen() {
     try {
       const [cats, items] = await Promise.all([
         api.getCategories(),
-        api.getListings(selectedCategory ? { category: selectedCategory } : {}),
+        api.getListings({ category: selectedCategory, ...areaParams() }),
       ]);
       setCategories(cats);
       setListings(items);
@@ -61,7 +56,7 @@ export default function HomeScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [selectedCategory]);
+  }, [selectedCategory, areaParams]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -88,47 +83,6 @@ export default function HomeScreen() {
           {cat.name}
         </Text>
         <Text style={styles.catCount}>{cat.count}</Text>
-      </TouchableOpacity>
-    );
-  }
-
-  function renderListingCard({ item }: { item: Listing }) {
-    const initial = item.title.charAt(0).toUpperCase();
-    const hasImage = item.images && item.images.length > 0 && item.images[0];
-    
-    return (
-      <TouchableOpacity
-        testID={`listing-card-${item.id}`}
-        style={styles.card}
-        onPress={() => router.push(`/listing/${item.id}`)}
-        activeOpacity={0.8}
-      >
-        <View style={styles.cardImage}>
-          {hasImage ? (
-            <Image 
-              source={{ uri: item.images[0] }} 
-              style={styles.cardImageFull}
-              resizeMode="cover"
-            />
-          ) : (
-            <View style={styles.cardImagePlaceholder}>
-              <Text style={styles.cardInitial}>{initial}</Text>
-            </View>
-          )}
-          <View style={styles.conditionBadge}>
-            <Text style={styles.conditionText}>{item.condition}</Text>
-          </View>
-        </View>
-        <View style={styles.cardBody}>
-          <Text style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
-          <Text style={styles.cardPrice}>{item.price.toFixed(2)} €</Text>
-          <View style={styles.cardFooter}>
-            <MapPin size={12} color={COLORS.text.muted} strokeWidth={1.5} />
-            <Text style={styles.cardLocation} numberOfLines={1}>
-              {item.seller_neighborhood || 'Vicino a te'}
-            </Text>
-          </View>
-        </View>
       </TouchableOpacity>
     );
   }
@@ -178,7 +132,7 @@ export default function HomeScreen() {
         numColumns={2}
         columnWrapperStyle={styles.row}
         contentContainerStyle={styles.listContent}
-        renderItem={renderListingCard}
+        renderItem={({ item }) => <ListingCard item={item} testID={`listing-card-${item.id}`} />}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.brand.primary} />
         }
@@ -244,17 +198,22 @@ export default function HomeScreen() {
 
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>
-                {selectedCategory || 'Vicino a te'}
+                {selectedCategory || (scope === 'near' ? 'Vicino a te' : 'In tutta Italia')}
               </Text>
-              <Text style={styles.sectionCount}>{listings.length} annunci</Text>
+              <Text style={styles.sectionCount}>{listings.length === 1 ? '1 annuncio' : `${listings.length} annunci`}</Text>
             </View>
+            <ScopeToggle scope={scope} onChange={setScope} locating={locating} />
           </View>
         }
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <Package size={48} color={COLORS.text.muted} strokeWidth={1} />
-            <Text style={styles.emptyText}>Nessun annuncio trovato</Text>
-            <Text style={styles.emptySubtext}>Sii il primo a pubblicare!</Text>
+            <Text style={styles.emptyText}>{scope === 'near' ? 'Nessun annuncio entro 100 km' : 'Nessun annuncio trovato'}</Text>
+            {scope === 'near' ? (
+              <TouchableOpacity testID="home-all-italy" style={styles.retryButton} onPress={() => setScope('italy')}>
+                <Text style={styles.retryText}>Cerca in tutta Italia</Text>
+              </TouchableOpacity>
+            ) : <Text style={styles.emptySubtext}>Prova a pubblicare il primo!</Text>}
           </View>
         }
       />
@@ -305,37 +264,6 @@ const styles = StyleSheet.create({
   catName: { fontSize: 11, fontFamily: FONTS.bodySemiBold, color: COLORS.text.secondary, textAlign: 'center' },
   catNameActive: { color: COLORS.brand.primaryDark },
   catCount: { fontSize: 10, fontFamily: FONTS.body, color: COLORS.text.muted, marginTop: 2 },
-  card: {
-    width: CARD_WIDTH, backgroundColor: 'rgba(255,255,240,0.9)',
-    borderRadius: RADIUS.md, marginBottom: SPACING.md,
-    borderWidth: 1, borderColor: COLORS.border.light,
-    ...SHADOW.soft,
-  },
-  cardImage: {
-    width: '100%', height: CARD_WIDTH * 0.85,
-    borderTopLeftRadius: RADIUS.md, borderTopRightRadius: RADIUS.md,
-    overflow: 'hidden', backgroundColor: COLORS.bg.tertiary,
-  },
-  cardImagePlaceholder: {
-    flex: 1, justifyContent: 'center', alignItems: 'center',
-    backgroundColor: COLORS.bg.tertiary,
-  },
-  cardImageFull: { 
-    width: '100%', 
-    height: '100%',
-  },
-  cardInitial: { fontSize: 36, fontFamily: FONTS.heading, color: COLORS.brand.primaryLight },
-  conditionBadge: {
-    position: 'absolute', top: SPACING.sm, left: SPACING.sm,
-    backgroundColor: 'rgba(255,255,240,0.9)', borderRadius: RADIUS.sm,
-    paddingHorizontal: SPACING.sm, paddingVertical: 2,
-  },
-  conditionText: { fontSize: 10, fontFamily: FONTS.bodySemiBold, color: COLORS.text.secondary },
-  cardBody: { padding: SPACING.sm },
-  cardTitle: { fontSize: 14, fontFamily: FONTS.bodySemiBold, color: COLORS.text.primary },
-  cardPrice: { fontSize: 16, fontFamily: FONTS.bodyExtraBold, color: COLORS.brand.secondary, marginTop: 2 },
-  cardFooter: { flexDirection: 'row', alignItems: 'center', marginTop: SPACING.xs },
-  cardLocation: { fontSize: 11, fontFamily: FONTS.body, color: COLORS.text.muted, marginLeft: 3, flex: 1 },
   emptyContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: SPACING.xxl },
   emptyText: { fontSize: 16, fontFamily: FONTS.bodySemiBold, color: COLORS.text.secondary, marginTop: SPACING.md },
   emptySubtext: { fontSize: 13, fontFamily: FONTS.body, color: COLORS.text.muted, marginTop: SPACING.xs },
