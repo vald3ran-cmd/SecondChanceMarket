@@ -1,18 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert,
   ActivityIndicator, Dimensions, Image, Modal, TextInput, KeyboardAvoidingView, Platform
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  ArrowLeft, ChevronRight, MapPin, Tag, Shield, Clock, CreditCard, Edit3, Handshake, MessageCircle, Truck, HandCoins, MoreHorizontal, X
+  ArrowLeft, ChevronRight, MapPin, Tag, Shield, Clock, CreditCard, Edit3, Handshake, MessageCircle, Truck, HandCoins, MoreHorizontal, Trash2, X
 } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
 import { RatingLine } from '../../src/components/RatingLine';
 import { ConfirmEmailBanner } from '../../src/components/ConfirmEmailBanner';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
+import { confirmDeleteListing } from '../../src/deleteListing';
 import { payListing, euro } from '../../src/checkout';
 import { canPickUp, Delivery, DeliveryOptions, shippingCost } from '../../src/delivery';
 import { buyerFee, parseAmount, PAYOUT_NOTE, totalForBuyer } from '../../src/fees';
@@ -385,7 +386,15 @@ export default function ListingDetailScreen() {
           <View style={styles.ownerRow}>
             <TouchableOpacity testID="owner-offers-btn" style={styles.outlineBtn} onPress={() => router.push('/offers')}>
               <HandCoins size={16} color={COLORS.brand.primary} strokeWidth={1.8} />
-              <Text style={styles.outlineBtnText}>Vedi le offerte ricevute</Text>
+              <Text style={styles.outlineBtnText}>Offerte ricevute</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              testID="delete-listing-btn"
+              style={[styles.outlineBtn, styles.deleteBtn]}
+              onPress={() => confirmDeleteListing(listing, () => router.back())}
+            >
+              <Trash2 size={16} color={COLORS.status.error} strokeWidth={1.8} />
+              <Text style={[styles.outlineBtnText, { color: COLORS.status.error }]}>Elimina annuncio</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -451,7 +460,9 @@ function MyListingsView() {
   const [listings, setListings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { loadMyListings(); }, []);
+  // Also when coming back from a listing that was edited or deleted
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useFocusEffect(useCallback(() => { loadMyListings(); }, []));
 
   async function loadMyListings() {
     try {
@@ -502,6 +513,17 @@ function MyListingsView() {
                     {item.status === 'active' ? 'Attivo' : item.status === 'reserved' ? 'In acquisto' : 'Venduto'}
                   </Text>
                 </View>
+                {item.status === 'active' && (
+                  <TouchableOpacity
+                    testID={`delete-my-listing-${item.id}`}
+                    accessibilityLabel={`Elimina ${item.title}`}
+                    style={{ padding: SPACING.sm }}
+                    hitSlop={8}
+                    onPress={() => confirmDeleteListing(item, loadMyListings)}
+                  >
+                    <Trash2 size={20} color={COLORS.status.error} strokeWidth={1.6} />
+                  </TouchableOpacity>
+                )}
               </TouchableOpacity>
             ))
           )}
@@ -541,7 +563,8 @@ const styles = StyleSheet.create({
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
     borderWidth: 1.5, borderColor: COLORS.brand.primary, borderRadius: RADIUS.full, paddingVertical: 11,
   },
-  ownerRow: { flexDirection: 'row' },
+  ownerRow: { flexDirection: 'row', gap: SPACING.sm },
+  deleteBtn: { borderColor: COLORS.status.error },
   outlineBtnText: { color: COLORS.brand.primary, fontWeight: '700', fontSize: 14 },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
   modalCard: {
