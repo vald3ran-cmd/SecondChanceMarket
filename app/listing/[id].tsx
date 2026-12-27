@@ -333,7 +333,7 @@ export default function ListingDetailScreen() {
             <View style={styles.commissionInfo}>
               <Text style={styles.commissionLabel}>Protezione acquisti: {euro(buyerFee(listing.price))}</Text>
               <Text style={styles.protectText}>
-                È già nel totale di {euro(total)} (0,70 € + 5% del prezzo). Il venditore riceve i soldi dopo che hai
+                È già nel totale di {euro(total)} (0,50 € + 3% del prezzo). Il venditore riceve i soldi dopo che hai
                 l’oggetto: se non è come descritto puoi segnalarlo e, se hai ragione, ti rimborsiamo tutto.
               </Text>
             </View>
@@ -412,7 +412,7 @@ export default function ListingDetailScreen() {
             </View>
             <Text style={styles.modalText}>
               Prezzo richiesto: {euro(listing.price)}. Il venditore ha 48 ore per rispondere; se accetta, avrai 24 ore per pagare.
-              Al prezzo concordato si aggiungono la protezione acquisti (0,70 € + 5%) e l’eventuale spedizione.
+              Al prezzo concordato si aggiungono la protezione acquisti (0,50 € + 3%) e l’eventuale spedizione.
             </Text>
             <View style={styles.amountRow}>
               <TextInput

@@ -279,7 +279,7 @@ export default function EditListingScreen() {
             placeholderTextColor={COLORS.text.muted}
             keyboardType="decimal-pad"
           />
-          <Text style={styles.priceHint}>Incassi tutto il prezzo. Chi compra paga in più 0,70 € + 5% di protezione acquisti.</Text>
+          <Text style={styles.priceHint}>Incassi tutto il prezzo. Chi compra paga in più 0,50 € + 3% di protezione acquisti.</Text>
 
           {/* Category */}
           <Text style={styles.label}>Categoria</Text>

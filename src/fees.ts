@@ -1,7 +1,7 @@
-/** Buyer protection: 0,70 € + 5% of the price. Same rule as buyer_fee_cents in the backend (core.py). */
+/** Buyer protection: 0,50 € + 3% of the price. Same rule as buyer_fee_cents in the backend (core.py). */
 export function buyerFee(price: number): number {
   const cents = Math.round(price * 100);
-  return (70 + Math.floor((cents * 5 + 50) / 100)) / 100;
+  return (50 + Math.floor((cents * 3 + 50) / 100)) / 100;
 }
 
 /** The fee is on the price of the item only, never on shipping. */
