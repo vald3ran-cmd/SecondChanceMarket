@@ -9,7 +9,7 @@ import { useAuth } from '../src/auth';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../src/theme';
 
 type Sale = {
-  transaction_id: string; listing_title: string; price: number; commission: number;
+  transaction_id: string; listing_title: string; price: number; shipping_price?: number; commission: number;
   seller_net: number; payout_status: string; created_at: string; auto_release_at?: string | null;
 };
 
@@ -100,8 +100,8 @@ export default function EarningsScreen() {
           </Text>
           <Text style={styles.cardText}>
             Pubblicare è gratis e quando vendi incassi tutto il prezzo: la protezione acquisti la paga chi compra.
-            Ricevi il denaro quando l’acquirente conferma il ritiro, oppure
-            in automatico {earnings?.auto_release_days ?? 3} giorni dopo che hai segnato la consegna.
+            Ricevi il denaro quando chi compra conferma, oppure in automatico {earnings?.auto_release_days ?? 3} giorni
+            dopo la consegna a mano o 14 giorni dopo la spedizione.
           </Text>
           <TouchableOpacity
             testID={ready ? 'stripe-dashboard-btn' : 'stripe-onboard-btn'}
@@ -145,7 +145,7 @@ export default function EarningsScreen() {
             <View key={s.transaction_id} style={styles.sale}>
               <Text style={styles.saleTitle}>{s.listing_title}</Text>
               <Text style={styles.saleLine}>
-                Prezzo {s.price.toFixed(2)} €{s.commission > 0 ? ` · commissione ${s.commission.toFixed(2)} €` : ''}
+                Prezzo {s.price.toFixed(2)} €{s.shipping_price ? ` · spedizione ${s.shipping_price.toFixed(2)} €` : ''}{s.commission > 0 ? ` · commissione ${s.commission.toFixed(2)} €` : ''}
               </Text>
               <View style={[styles.row, { justifyContent: 'space-between' }]}>
                 <Text style={styles.saleNet}>Ricevi {s.seller_net.toFixed(2)} €</Text>

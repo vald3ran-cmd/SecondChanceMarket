@@ -97,7 +97,7 @@ export default function ChatsScreen() {
       <Watermark />
       <View style={styles.container}>
         <Text style={styles.pageTitle}>Chat</Text>
-        <Text style={styles.pageSubtitle}>Domande e ritiri</Text>
+        <Text style={styles.pageSubtitle}>Domande e consegne</Text>
         <OffersBanner />
 
         {loading ? (

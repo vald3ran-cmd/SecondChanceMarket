@@ -11,6 +11,9 @@ import {
 } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
 import { ConfirmEmailBanner } from '../../src/components/ConfirmEmailBanner';
+import { DeliveryFields } from '../../src/components/DeliveryFields';
+import { deliveryError, deliveryPayload, EMPTY_DELIVERY } from '../../src/delivery';
+import { parseAmount } from '../../src/fees';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
@@ -33,6 +36,7 @@ export default function CreateScreen() {
   const [category, setCategory] = useState('');
   const [condition, setCondition] = useState('');
   const [images, setImages] = useState<string[]>([]);
+  const [delivery, setDelivery] = useState(EMPTY_DELIVERY);
   const [loading, setLoading] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
   const [showConditions, setShowConditions] = useState(false);
@@ -146,24 +150,30 @@ export default function CreateScreen() {
   async function handleSubmit() {
     if (!title.trim()) { Alert.alert('Attenzione', 'Inserisci un titolo'); return; }
     if (!description.trim()) { Alert.alert('Attenzione', 'Inserisci una descrizione'); return; }
-    if (!price || parseFloat(price) <= 0) { Alert.alert('Attenzione', 'Inserisci un prezzo valido'); return; }
+    const amount = parseAmount(price);
+    if (!(amount >= 1)) { Alert.alert('Attenzione', 'Inserisci un prezzo valido, di almeno 1 €'); return; }
     if (!category) { Alert.alert('Attenzione', 'Seleziona una categoria'); return; }
     if (!condition) { Alert.alert('Attenzione', 'Seleziona la condizione'); return; }
+
+    const problem = deliveryError(delivery);
+    if (problem) { Alert.alert('Consegna', problem); return; }
 
     setLoading(true);
     try {
       await api.createListing({
         title: title.trim(),
         description: description.trim(),
-        price: parseFloat(price),
+        price: amount,
         category,
         condition,
         images,
+        ...deliveryPayload(delivery),
       });
       Alert.alert('Pubblicato!', 'Il tuo annuncio è online', [
         { text: 'OK', onPress: () => {
           setTitle(''); setDescription(''); setPrice('');
           setCategory(''); setCondition(''); setImages([]);
+          setDelivery(EMPTY_DELIVERY);
           router.push('/(tabs)');
         }}
       ]);
@@ -306,6 +316,9 @@ export default function CreateScreen() {
               ))}
             </View>
           )}
+
+          <Text style={styles.label}>Consegna</Text>
+          <DeliveryFields value={delivery} onChange={setDelivery} />
 
           {/* Submit */}
           <TouchableOpacity

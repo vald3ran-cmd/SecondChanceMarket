@@ -9,6 +9,8 @@ import { ArrowLeft, Send, PackageCheck, ShieldAlert, CircleCheck, Star, X, MoreH
 import { Watermark } from '../../src/components/Watermark';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
+import { ShipmentModal } from '../../src/components/ShipmentModal';
+import { Delivery } from '../../src/delivery';
 import { euro } from '../../src/checkout';
 import { showSafetyMenu } from '../../src/safety';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../../src/theme';
@@ -22,9 +24,12 @@ type Message = {
   type?: 'offer' | 'offer_update';
 };
 
+type Address = { name: string; phone: string; line1: string; line2: string; postal_code: string; city: string; state: string };
+
 type Transaction = {
   id: string; role: 'buyer' | 'seller'; payout_status: string; price: number; seller_net: number;
   auto_release_at?: string; auto_release_days: number;
+  delivery?: Delivery; can_ship?: boolean; carrier?: string; tracking_code?: string; shipping_address?: Address | null;
   can_hand_over: boolean; can_confirm: boolean; can_dispute: boolean;
 };
 
@@ -54,6 +59,12 @@ function day(iso?: string) {
   return iso ? new Date(iso).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }) : '';
 }
 
+/** "il 5 gennaio", "l'8 gennaio" */
+function theDay(iso?: string) {
+  const text = day(iso);
+  return /^(8|11) /.test(text) ? `l'${text}` : `il ${text}`;
+}
+
 export default function ChatDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
@@ -63,6 +74,7 @@ export default function ChatDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [shipVisible, setShipVisible] = useState(false);
   const [disputeVisible, setDisputeVisible] = useState(false);
   const [disputeReason, setDisputeReason] = useState(DISPUTE_REASONS[0]);
   const [disputeText, setDisputeText] = useState('');
@@ -125,10 +137,16 @@ export default function ChatDetailScreen() {
   }
 
   function confirmPickup(tx: Transaction) {
-    Alert.alert('Confermi il ritiro?',
+    Alert.alert(tx.delivery === 'shipping' ? 'Hai ricevuto il pacco?' : 'Confermi il ritiro?',
       'Conferma solo se hai l\'oggetto ed è come descritto: il pagamento passa subito al venditore e non potrai più contestare.',
       [{ text: 'Annulla', style: 'cancel' },
        { text: 'Sì, tutto ok', onPress: () => run('confirm', () => api.confirmPickup(tx.id), 'Grazie! Il venditore riceverà il pagamento.') }]);
+  }
+
+  function sendShipment(carrier: string, code: string) {
+    const tx = chat?.transaction;
+    setShipVisible(false);
+    if (tx) run('ship', () => api.shipParcel(tx.id, carrier, code));
   }
 
   async function sendDispute() {
@@ -170,22 +188,26 @@ export default function ChatDetailScreen() {
     const tx = chat?.transaction;
     if (!tx) return null;
     const seller = tx.role === 'seller';
+    const ships = tx.delivery === 'shipping';
+    const address = tx.shipping_address;
     let icon = <PackageCheck size={18} color={COLORS.brand.primary} strokeWidth={1.8} />;
     let title = '';
     let body = '';
     switch (tx.payout_status) {
       case 'held':
         title = seller ? 'Pagamento ricevuto, in custodia' : 'Hai pagato: soldi in custodia';
-        body = seller
+        body = ships ? (seller
+          ? `Spedisci con un corriere tracciato e premi "Ho spedito". Riceverai ${euro(tx.seller_net)}, spedizione compresa, quando il pacco è arrivato.`
+          : 'Il venditore prepara il pacco. Se non spedisce o qualcosa non va, segnalalo: riceve i soldi solo quando è tutto a posto.') : seller
           ? `Consegna l'oggetto e premi "Ho consegnato". Riceverai ${euro(tx.seller_net)} quando l'acquirente conferma.`
           : 'Quando hai l\'oggetto, conferma il ritiro. Se qualcosa non va, segnalalo: il venditore non riceve i soldi finché non è tutto a posto.';
         break;
       case 'handed_over':
       case 'releasing':
-        title = seller ? 'In attesa della conferma dell\'acquirente' : 'Il venditore dice di averti consegnato l\'oggetto';
+        title = seller ? (ships ? 'Pacco spedito' : 'In attesa della conferma dell\'acquirente') : ships ? 'Il tuo pacco è partito' : 'Il venditore dice di averti consegnato l\'oggetto';
         body = seller
-          ? `Se l'acquirente non risponde, il pagamento si sblocca da solo il ${day(tx.auto_release_at)}.`
-          : `Conferma il ritiro o segnala un problema entro il ${day(tx.auto_release_at)}: dopo, il pagamento passa in automatico al venditore.`;
+          ? `Se l'acquirente non risponde, il pagamento si sblocca da solo ${theDay(tx.auto_release_at)}.`
+          : `${ships ? 'Quando arriva controllalo, poi conferma' : 'Conferma il ritiro'} o segnala un problema entro ${theDay(tx.auto_release_at)}: dopo, il pagamento passa in automatico al venditore.`;
         break;
       case 'disputed':
         icon = <ShieldAlert size={18} color={COLORS.status.error} strokeWidth={1.8} />;
@@ -207,10 +229,25 @@ export default function ChatDetailScreen() {
       <View style={styles.salePanel}>
         <View style={styles.salePanelHead}>{icon}<Text style={styles.salePanelTitle}>{title}</Text></View>
         <Text style={styles.salePanelText}>{body}</Text>
+        {ships && !!tx.tracking_code && (
+          <Text testID="tracking" selectable style={styles.saleDetail}>{tx.carrier}: {tx.tracking_code}</Text>
+        )}
+        {tx.can_ship && (address ? (
+          <Text testID="ship-address" selectable style={styles.saleDetail}>
+            {[address.name, [address.line1, address.line2].filter(Boolean).join(', '),
+              `${address.postal_code} ${address.city}${address.state ? ` (${address.state})` : ''}`,
+              address.phone && `Tel. ${address.phone}`].filter(Boolean).join('\n')}
+          </Text>
+        ) : <Text style={styles.salePanelText}>Chiedi l&apos;indirizzo in chat: non è arrivato con il pagamento.</Text>)}
         <View style={styles.offerActions}>
           {tx.can_hand_over && (
             <TouchableOpacity testID="handover-btn" style={styles.smallBtn} disabled={!!busy} onPress={() => confirmHandOver(tx)}>
               {busy === 'handover' ? <ActivityIndicator color={COLORS.text.inverse} /> : <Text style={styles.smallBtnText}>Ho consegnato</Text>}
+            </TouchableOpacity>
+          )}
+          {tx.can_ship && (
+            <TouchableOpacity testID="ship-btn" style={styles.smallBtn} disabled={!!busy} onPress={() => setShipVisible(true)}>
+              {busy === 'ship' ? <ActivityIndicator color={COLORS.text.inverse} /> : <Text style={styles.smallBtnText}>Ho spedito</Text>}
             </TouchableOpacity>
           )}
           {tx.can_dispute && (
@@ -221,7 +258,7 @@ export default function ChatDetailScreen() {
           )}
           {tx.can_confirm && (
             <TouchableOpacity testID="confirm-pickup-btn" style={styles.smallBtn} disabled={!!busy} onPress={() => confirmPickup(tx)}>
-              {busy === 'confirm' ? <ActivityIndicator color={COLORS.text.inverse} /> : <Text style={styles.smallBtnText}>Ho ritirato, tutto ok</Text>}
+              {busy === 'confirm' ? <ActivityIndicator color={COLORS.text.inverse} /> : <Text style={styles.smallBtnText}>{ships ? 'Ho ricevuto, tutto ok' : 'Ho ritirato, tutto ok'}</Text>}
             </TouchableOpacity>
           )}
           {done && (
@@ -283,7 +320,7 @@ export default function ChatDetailScreen() {
       {renderSalePanel()}
       {chat && !chat.transaction && (
         <Text style={styles.safetyNote}>
-          Paga sempre nell'app: solo così i soldi restano in custodia fino al ritiro e puoi segnalare un problema.
+          Paga sempre nell'app: solo così i soldi restano in custodia fino alla consegna e puoi segnalare un problema.
         </Text>
       )}
 
@@ -298,7 +335,7 @@ export default function ChatDetailScreen() {
           onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
           ListEmptyComponent={
             <Text style={styles.emptyText}>
-              Scrivi a {otherName} per chiedere informazioni o accordarvi sul ritiro.
+              Scrivi a {otherName} per chiedere informazioni o accordarvi sulla consegna.
             </Text>
           }
         />
@@ -326,6 +363,8 @@ export default function ChatDetailScreen() {
           </TouchableOpacity>
         </View>}
       </KeyboardAvoidingView>
+
+      <ShipmentModal visible={shipVisible} onClose={() => setShipVisible(false)} onSend={sendShipment} />
 
       <Modal visible={disputeVisible} transparent animationType="slide" onRequestClose={() => setDisputeVisible(false)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalBackdrop}>
@@ -386,6 +425,10 @@ const styles = StyleSheet.create({
   salePanelHead: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   salePanelTitle: { fontSize: 15, fontWeight: '700', color: COLORS.text.primary, flex: 1 },
   salePanelText: { fontSize: 13, color: COLORS.text.secondary, marginTop: 6, lineHeight: 19 },
+  saleDetail: {
+    fontSize: 14, lineHeight: 20, fontWeight: '600', color: COLORS.text.primary, marginTop: SPACING.sm,
+    padding: SPACING.sm, borderRadius: RADIUS.sm, backgroundColor: COLORS.brand.primary + '12',
+  },
   messagesList: { padding: SPACING.md, paddingBottom: SPACING.md, flexGrow: 1 },
   emptyText: { textAlign: 'center', color: COLORS.text.secondary, marginTop: SPACING.xl, paddingHorizontal: SPACING.lg },
   systemMsg: {

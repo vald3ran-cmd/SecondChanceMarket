@@ -1,7 +1,8 @@
 import React from 'react';
 import { Dimensions, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { MapPin } from 'lucide-react-native';
+import { MapPin, Truck } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
+import { canPickUp, DeliveryOptions } from '../delivery';
 import { euro } from '../checkout';
 import { totalForBuyer } from '../fees';
 import { COLORS, FONTS, RADIUS, SHADOW, SPACING } from '../theme';
@@ -13,7 +14,7 @@ export type ListingItem = {
   id: string; title: string; price: number; category: string;
   condition: string; images: string[]; seller_name: string; seller_neighborhood: string;
   status?: string; distance_km?: number;
-};
+} & DeliveryOptions;
 
 function place({ distance_km: km, seller_neighborhood }: ListingItem) {
   const town = (seller_neighborhood || '').split(',')[0];
@@ -55,6 +56,14 @@ export function ListingCard({ item, testID }: { item: ListingItem; testID?: stri
           <MapPin size={12} color={COLORS.text.secondary} strokeWidth={1.5} />
           <Text style={styles.cardLocation} numberOfLines={1}>{place(item)}</Text>
         </View>
+        {item.shipping && (
+          <View style={styles.cardFooter}>
+            <Truck size={12} color={COLORS.text.secondary} strokeWidth={1.5} />
+            <Text style={styles.cardLocation} numberOfLines={1}>
+              {canPickUp(item) ? 'Anche con spedizione' : 'Solo con spedizione'}
+            </Text>
+          </View>
+        )}
       </View>
     </TouchableOpacity>
   );

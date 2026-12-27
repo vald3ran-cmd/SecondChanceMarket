@@ -6,7 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  ArrowLeft, ChevronRight, MapPin, Tag, Shield, Clock, CreditCard, Edit3, MessageCircle, HandCoins, MoreHorizontal, X
+  ArrowLeft, ChevronRight, MapPin, Tag, Shield, Clock, CreditCard, Edit3, Handshake, MessageCircle, Truck, HandCoins, MoreHorizontal, X
 } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
 import { RatingLine } from '../../src/components/RatingLine';
@@ -14,7 +14,8 @@ import { ConfirmEmailBanner } from '../../src/components/ConfirmEmailBanner';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
 import { payListing, euro } from '../../src/checkout';
-import { buyerFee, totalForBuyer } from '../../src/fees';
+import { canPickUp, Delivery, DeliveryOptions, shippingCost } from '../../src/delivery';
+import { buyerFee, parseAmount, totalForBuyer } from '../../src/fees';
 import { showSafetyMenu } from '../../src/safety';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../../src/theme';
 
@@ -26,7 +27,7 @@ type Listing = {
   seller_id: string; seller_name: string; seller_neighborhood: string;
   seller_rating_avg?: number; seller_rating_count?: number;
   status: string; created_at: string;
-};
+} & DeliveryOptions;
 
 export default function ListingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -37,6 +38,7 @@ export default function ListingDetailScreen() {
   const [purchasing, setPurchasing] = useState(false);
   const [openingChat, setOpeningChat] = useState(false);
   const [photoIndex, setPhotoIndex] = useState(0);
+  const [chosenDelivery, setDelivery] = useState<Delivery | null>(null);
   const [offerVisible, setOfferVisible] = useState(false);
   const [offerAmount, setOfferAmount] = useState('');
   const [sendingOffer, setSendingOffer] = useState(false);
@@ -71,12 +73,16 @@ export default function ListingDetailScreen() {
     return false;
   }
 
+  // Pickup unless the seller only ships, or the buyer chooses otherwise
+  const delivery: Delivery = listing && (!canPickUp(listing) || (listing.shipping && chosenDelivery === 'shipping')) ? 'shipping' : 'pickup';
+  const total = listing ? totalForBuyer(listing.price, shippingCost(listing, delivery)) : 0;
+
   function handlePurchase() {
     if (!listing || !requireLogin()) return;
     Alert.alert(
       'Conferma acquisto',
-      `${listing.title}\n\nTotale: ${euro(listing.price)}\n\n` +
-      'Il pagamento resta custodito da Second Chance Market: il venditore lo riceve solo dopo che hai ritirato l\'oggetto. ' +
+      `${listing.title}\n\nTotale: ${euro(total)}\n${delivery === 'shipping' ? 'Con spedizione: l\'indirizzo si scrive nella pagina di pagamento.' : 'Con ritiro di persona.'}\n\n` +
+      `Il pagamento resta custodito da Second Chance Market: il venditore lo riceve solo dopo che hai ${delivery === 'shipping' ? 'ricevuto' : 'ritirato'} l'oggetto. ` +
       'Se c\'è un problema puoi segnalarlo prima.',
       [
         { text: 'Annulla', style: 'cancel' },
@@ -89,10 +95,12 @@ export default function ListingDetailScreen() {
     if (!listing) return;
     setPurchasing(true);
     try {
-      const outcome = await payListing(listing.id);
+      const outcome = await payListing(listing.id, delivery);
       if (outcome === 'paid') {
         Alert.alert('Acquisto completato! 🎉',
-          'Accordati con il venditore in chat per il ritiro. Quando hai l\'oggetto, conferma il ritiro nella chat.',
+          delivery === 'shipping'
+            ? 'Il venditore prepara il pacco. In chat trovi il codice di tracciamento appena spedisce; quando arriva, conferma lì.'
+            : 'Accordati con il venditore in chat per il ritiro. Quando hai l\'oggetto, conferma il ritiro nella chat.',
           [{ text: 'Vai alle chat', onPress: () => router.push('/(tabs)/chats') }]);
       } else if (outcome === 'expired') {
         Alert.alert('Pagamento scaduto', 'La pagina di pagamento è scaduta. Riprova.');
@@ -120,7 +128,29 @@ export default function ListingDetailScreen() {
     }
   }
 
-  const offerValue = parseFloat(offerAmount.replace(',', '.'));
+  const offerValue = parseAmount(offerAmount);
+
+  function renderDelivery(option: Delivery, label: string, detail: string) {
+    const selectable = !!listing && canPickUp(listing) && !!listing.shipping && listing.seller_id !== user?.id;
+    const active = selectable && delivery === option;
+    const Icon = option === 'shipping' ? Truck : Handshake;
+    return (
+      <TouchableOpacity
+        key={option}
+        testID={`choose-${option}`}
+        accessibilityRole={selectable ? 'radio' : 'text'}
+        accessibilityState={selectable ? { checked: active } : undefined}
+        disabled={!selectable}
+        style={[styles.deliveryRow, active && styles.deliveryRowActive]}
+        onPress={() => setDelivery(option)}
+      >
+        <Icon size={18} color={COLORS.brand.primaryDark} strokeWidth={1.6} />
+        <Text style={styles.deliveryLabel}>{label}</Text>
+        <Text style={styles.deliveryDetail} numberOfLines={1}>{detail}</Text>
+        {selectable && <View style={[styles.radio, active && styles.radioActive]} />}
+      </TouchableOpacity>
+    );
+  }
 
   function openOffer() {
     if (!listing || !requireLogin()) return;
@@ -173,7 +203,6 @@ export default function ListingDetailScreen() {
   const initial = listing.title.charAt(0).toUpperCase();
   const timeAgo = getTimeAgo(listing.created_at);
   const photos = (listing.images || []).filter(Boolean);
-  const total = totalForBuyer(listing.price);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -250,7 +279,7 @@ export default function ListingDetailScreen() {
           </View>
 
           {!isOwner && !isSold && (
-            <Text testID="listing-total" style={styles.totalLine}>{euro(total)} in totale, protezione acquisti inclusa</Text>
+            <Text testID="listing-total" style={styles.totalLine}>{euro(total)} in totale, con protezione acquisti{delivery === 'shipping' ? ' e spedizione' : ''}</Text>
           )}
 
           <Text style={styles.title}>{listing.title}</Text>
@@ -272,6 +301,12 @@ export default function ListingDetailScreen() {
           <Text style={styles.description}>{listing.description}</Text>
 
           <View style={styles.divider} />
+
+          <Text style={styles.sectionLabel}>Consegna</Text>
+          <View style={styles.deliveryList}>
+            {canPickUp(listing) && renderDelivery('pickup', 'Ritiro di persona', listing.seller_neighborhood || 'Da concordare in chat')}
+            {listing.shipping && renderDelivery('shipping', 'Spedizione in Italia', listing.shipping_price ? euro(listing.shipping_price) : 'Gratis')}
+          </View>
 
           <Text style={styles.sectionLabel}>Venditore</Text>
           <TouchableOpacity
@@ -299,15 +334,15 @@ export default function ListingDetailScreen() {
               <Text style={styles.commissionLabel}>Protezione acquisti: {euro(buyerFee(listing.price))}</Text>
               <Text style={styles.protectText}>
                 È già nel totale di {euro(total)} (0,70 € + 5% del prezzo). Il venditore riceve i soldi dopo che hai
-                ritirato l’oggetto: se non è come descritto puoi segnalarlo e, se hai ragione, ti rimborsiamo tutto.
+                l’oggetto: se non è come descritto puoi segnalarlo e, se hai ragione, ti rimborsiamo tutto.
               </Text>
             </View>
           )}
           {isOwner && !isSold && (
             <View style={styles.commissionInfo}>
               <Text style={styles.commissionLabel}>Vendi senza trattenute</Text>
-              <Text style={styles.commissionTotal}>Riceverai: {euro(listing.price)}</Text>
-              <Text style={styles.protectText}>Il pagamento ti arriva dopo la consegna, quando l’acquirente conferma il ritiro.</Text>
+              <Text style={styles.commissionTotal}>Riceverai: {euro(listing.price)}{listing.shipping && !!listing.shipping_price ? ` (+ ${euro(listing.shipping_price)} se spedisci)` : ''}</Text>
+              <Text style={styles.protectText}>Il pagamento ti arriva dopo la consegna, quando l’acquirente conferma.</Text>
             </View>
           )}
         </View>
@@ -377,7 +412,7 @@ export default function ListingDetailScreen() {
             </View>
             <Text style={styles.modalText}>
               Prezzo richiesto: {euro(listing.price)}. Il venditore ha 48 ore per rispondere; se accetta, avrai 24 ore per pagare.
-              Al prezzo concordato si aggiunge la protezione acquisti (0,70 € + 5%).
+              Al prezzo concordato si aggiungono la protezione acquisti (0,70 € + 5%) e l’eventuale spedizione.
             </Text>
             <View style={styles.amountRow}>
               <TextInput
@@ -393,7 +428,7 @@ export default function ListingDetailScreen() {
               <Text style={styles.amountEuro}>€</Text>
             </View>
             {offerValue >= 1 && (
-              <Text testID="offer-total" style={styles.offerTotal}>Totale per te se accetta: {euro(totalForBuyer(offerValue))}</Text>
+              <Text testID="offer-total" style={styles.offerTotal}>Totale per te se accetta: {euro(totalForBuyer(offerValue, shippingCost(listing, delivery)))}{delivery === 'shipping' ? ', con spedizione' : ''}</Text>
             )}
             <TouchableOpacity
               testID="send-offer-btn"
@@ -581,6 +616,16 @@ const styles = StyleSheet.create({
     padding: SPACING.md, marginTop: SPACING.lg,
     borderWidth: 1, borderColor: COLORS.brand.primary + '20',
   },
+  deliveryList: { gap: SPACING.sm, marginBottom: SPACING.lg },
+  deliveryRow: {
+    flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, padding: SPACING.md, borderRadius: RADIUS.md,
+    backgroundColor: COLORS.bg.secondary, borderWidth: 1, borderColor: COLORS.border.light,
+  },
+  deliveryRowActive: { borderColor: COLORS.brand.primaryDark, backgroundColor: COLORS.brand.primary + '12' },
+  deliveryLabel: { flex: 1, fontSize: 14, fontWeight: '600', color: COLORS.text.primary },
+  deliveryDetail: { fontSize: 13, color: COLORS.text.secondary, maxWidth: '45%' },
+  radio: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: COLORS.brand.primary },
+  radioActive: { borderWidth: 6, borderColor: COLORS.brand.primaryDark },
   totalLine: { fontSize: 14, color: COLORS.text.secondary, marginTop: 2, marginBottom: SPACING.sm },
   offerTotal: { fontSize: 14, fontWeight: '600', color: COLORS.text.primary, marginBottom: SPACING.md },
   commissionLabel: { fontSize: 13, color: COLORS.text.secondary },

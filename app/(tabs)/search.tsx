@@ -33,6 +33,7 @@ export default function SearchScreen() {
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [selectedCondition, setSelectedCondition] = useState<string | null>(null);
+  const [onlyShipping, setOnlyShipping] = useState(false);
 
   const doSearch = useCallback(async () => {
     setLoading(true);
@@ -44,6 +45,7 @@ export default function SearchScreen() {
       if (minPrice) params.min_price = parseFloat(minPrice);
       if (maxPrice) params.max_price = parseFloat(maxPrice);
       if (selectedCondition) params.condition = selectedCondition;
+      if (onlyShipping) params.shipping = true;
       const data = await api.getListings(params);
       setResults(data);
     } catch (e) {
@@ -51,7 +53,7 @@ export default function SearchScreen() {
     } finally {
       setLoading(false);
     }
-  }, [query, selectedCategory, minPrice, maxPrice, selectedCondition, areaParams]);
+  }, [query, selectedCategory, minPrice, maxPrice, selectedCondition, onlyShipping, areaParams]);
 
   // Changing the area repeats the search already on screen.
   const searchRef = useRef(doSearch);
@@ -68,9 +70,10 @@ export default function SearchScreen() {
     setMinPrice('');
     setMaxPrice('');
     setSelectedCondition(null);
+    setOnlyShipping(false);
   }
 
-  const hasFilters = selectedCategory || minPrice || maxPrice || selectedCondition;
+  const hasFilters = selectedCategory || minPrice || maxPrice || selectedCondition || onlyShipping;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -169,6 +172,18 @@ export default function SearchScreen() {
                 );
               })}
             </ScrollView>
+
+            <Text style={styles.filterLabel}>Consegna</Text>
+            <View style={{ flexDirection: 'row' }}>
+              <TouchableOpacity
+                testID="filter-shipping"
+                accessibilityState={{ selected: onlyShipping }}
+                style={[styles.chipBtn, onlyShipping && styles.chipActive]}
+                onPress={() => setOnlyShipping(!onlyShipping)}
+              >
+                <Text style={[styles.chipText, onlyShipping && styles.chipTextActive]}>Con spedizione</Text>
+              </TouchableOpacity>
+            </View>
 
             <View style={styles.filterActions}>
               {hasFilters ? (

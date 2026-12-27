@@ -7,6 +7,7 @@ import { useRouter } from 'expo-router';
 import { ArrowLeft, HandCoins } from 'lucide-react-native';
 import { api } from '../src/api';
 import { needsAction, OfferItem, useActivity } from '../src/activity';
+import { canPickUp, Delivery } from '../src/delivery';
 import { euro, payListing } from '../src/checkout';
 import { buyerFee, totalForBuyer } from '../src/fees';
 import { COLORS, FONTS, RADIUS, SHADOW, SPACING } from '../src/theme';
@@ -43,16 +44,27 @@ export default function OffersScreen() {
 
   function accept(offer: OfferItem) {
     Alert.alert('Accetti l\'offerta?',
-      `${offer.other_name} potrà comprare a ${euro(offer.amount)} entro 24 ore. Riceverai tutto l'importo.`,
+      `${offer.other_name} potrà comprare a ${euro(offer.amount)} entro 24 ore. Riceverai tutto l'importo${offer.shipping ? ', più la spedizione se la sceglie' : ''}.`,
       [{ text: 'Annulla', style: 'cancel' },
        { text: 'Accetta', onPress: () => run(offer.id, () => api.acceptOffer(offer.id)) }]);
   }
 
   function pay(offer: OfferItem) {
+    if (!offer.shipping) return payWith(offer, 'pickup');
+    if (!canPickUp(offer)) return payWith(offer, 'shipping');
+    Alert.alert('Come vuoi riceverlo?', offer.listing_title, [
+      { text: `Ritiro di persona: ${euro(totalForBuyer(offer.amount))}`, onPress: () => payWith(offer, 'pickup') },
+      { text: `Spedizione: ${euro(totalForBuyer(offer.amount, offer.shipping_price))}`, onPress: () => payWith(offer, 'shipping') },
+      { text: 'Annulla', style: 'cancel' },
+    ]);
+  }
+
+  function payWith(offer: OfferItem, delivery: Delivery) {
     run(offer.id, async () => {
-      const outcome = await payListing(offer.listing_id, offer.id);
+      const outcome = await payListing(offer.listing_id, delivery, offer.id);
       if (outcome === 'paid') {
-        Alert.alert('Acquisto completato! 🎉', 'Accordati in chat per il ritiro.');
+        Alert.alert('Acquisto completato! 🎉', delivery === 'shipping'
+          ? 'Appena il venditore spedisce trovi il codice di tracciamento in chat.' : 'Accordati in chat per il ritiro.');
         router.push(`/chat/${offer.chat_id}`);
       } else if (outcome === 'expired') Alert.alert('Pagamento scaduto', 'Riprova.');
       else Alert.alert('Verifica pagamento', 'Il pagamento potrebbe essere ancora in elaborazione.');
@@ -83,6 +95,7 @@ export default function OffersScreen() {
         {offer.can_pay && (
           <Text style={styles.status}>
             {euro(offer.amount)} + {euro(buyerFee(offer.amount))} di protezione acquisti
+            {offer.shipping && !!offer.shipping_price ? ` + ${euro(offer.shipping_price)} di spedizione${canPickUp(offer) ? ', se la scegli' : ''}` : ''}
           </Text>
         )}
         {loading ? <ActivityIndicator color={COLORS.brand.primary} style={styles.actions} /> : (
@@ -101,7 +114,7 @@ export default function OffersScreen() {
             {offer.can_pay && (
               <View style={styles.actions}>
                 <TouchableOpacity testID="pay-offer-btn" style={[styles.btn, styles.btnPay]} disabled={!!busy} onPress={() => pay(offer)}>
-                  <Text style={styles.btnText}>Paga {euro(totalForBuyer(offer.amount))}</Text>
+                  <Text style={styles.btnText}>{offer.shipping && canPickUp(offer) ? 'Scegli consegna e paga' : `Paga ${euro(totalForBuyer(offer.amount, offer.shipping_price))}`}</Text>
                 </TouchableOpacity>
               </View>
             )}

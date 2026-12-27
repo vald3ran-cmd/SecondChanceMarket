@@ -7,6 +7,7 @@ import { api } from './api';
 export type OfferItem = {
   id: string; listing_id: string; chat_id: string; amount: number; listing_price: number; status: string;
   created_at: string; expires_at: string; received: boolean; listing_title: string; listing_image?: string | null;
+  pickup?: boolean; shipping?: boolean; shipping_price?: number;
   other_name: string; can_answer: boolean; can_withdraw: boolean; can_pay: boolean;
 };
 

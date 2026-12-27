@@ -101,8 +101,8 @@ export const api = {
     request(`/listings/${id}`, { method: 'DELETE' }),
 
   // Stripe Checkout (offer_id: pay the price of an accepted offer). buyer_fee_shown: this app shows the total with the fee.
-  createCheckout: (listing_id: string, offer_id?: string) =>
-    request('/checkout/create', { method: 'POST', body: JSON.stringify({ listing_id, offer_id, buyer_fee_shown: true }) }),
+  createCheckout: (listing_id: string, delivery: 'pickup' | 'shipping', offer_id?: string) =>
+    request('/checkout/create', { method: 'POST', body: JSON.stringify({ listing_id, delivery, offer_id, buyer_fee_shown: true }) }),
   checkPaymentStatus: (session_id: string) =>
     request(`/checkout/status/${session_id}`),
 
@@ -110,6 +110,8 @@ export const api = {
   getTransactions: () => request('/transactions'),
   getTransaction: (id: string) => request(`/transactions/${id}`),
   handOver: (id: string) => request(`/transactions/${id}/handover`, { method: 'POST' }),
+  shipParcel: (id: string, carrier: string, tracking_code: string) =>
+    request(`/transactions/${id}/ship`, { method: 'POST', body: JSON.stringify({ carrier, tracking_code }) }),
   confirmPickup: (id: string) => request(`/transactions/${id}/confirm`, { method: 'POST' }),
   openDispute: (id: string, reason: string, description: string) =>
     request(`/transactions/${id}/dispute`, { method: 'POST', body: JSON.stringify({ reason, description }) }),

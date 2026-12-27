@@ -10,6 +10,9 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
 import { showPermissionAlert } from '../../src/permissions';
+import { DeliveryFields } from '../../src/components/DeliveryFields';
+import { canPickUp, deliveryError, deliveryPayload, EMPTY_DELIVERY } from '../../src/delivery';
+import { parseAmount } from '../../src/fees';
 import { COLORS, SPACING, RADIUS, SHADOW, FONTS } from '../../src/theme';
 
 const CATEGORIES = ['Elettronica', 'Abbigliamento', 'Casa & Arredamento', 'Sport & Tempo Libero', 'Libri & Media', 'Altro'];
@@ -41,6 +44,7 @@ export default function EditListingScreen() {
   const [category, setCategory] = useState('');
   const [condition, setCondition] = useState('');
   const [images, setImages] = useState<string[]>([]);
+  const [delivery, setDelivery] = useState(EMPTY_DELIVERY);
 
   useEffect(() => {
     loadListing();
@@ -60,10 +64,14 @@ export default function EditListingScreen() {
       setListing(data);
       setTitle(data.title);
       setDescription(data.description);
-      setPrice(data.price.toString());
+      setPrice(data.price.toString().replace('.', ','));
       setCategory(data.category);
       setCondition(data.condition);
       setImages(data.images || []);
+      setDelivery({
+        pickup: canPickUp(data), shipping: !!data.shipping,
+        shippingPrice: data.shipping ? String(data.shipping_price ?? 0).replace('.', ',') : '',
+      });
     } catch (e: any) {
       Alert.alert('Errore', e.message || 'Annuncio non trovato');
       router.back();
@@ -81,8 +89,8 @@ export default function EditListingScreen() {
       Alert.alert('Errore', 'Inserisci una descrizione');
       return;
     }
-    const priceNum = parseFloat(price);
-    if (isNaN(priceNum) || priceNum <= 0) {
+    const priceNum = parseAmount(price);
+    if (isNaN(priceNum) || priceNum < 1) {
       Alert.alert('Errore', 'Inserisci un prezzo valido');
       return;
     }
@@ -95,6 +103,12 @@ export default function EditListingScreen() {
       return;
     }
 
+    const problem = deliveryError(delivery);
+    if (problem) {
+      Alert.alert('Consegna', problem);
+      return;
+    }
+
     setSaving(true);
     try {
       await api.updateListing(id!, {
@@ -104,6 +118,7 @@ export default function EditListingScreen() {
         category,
         condition,
         images,
+        ...deliveryPayload(delivery),
       });
       Alert.alert('Successo', 'Annuncio aggiornato!', [
         { text: 'OK', onPress: () => router.back() }
@@ -297,6 +312,9 @@ export default function EditListingScreen() {
               </TouchableOpacity>
             ))}
           </View>
+
+          <Text style={styles.label}>Consegna</Text>
+          <DeliveryFields value={delivery} onChange={setDelivery} />
 
           <View style={{ height: 40 }} />
         </ScrollView>
