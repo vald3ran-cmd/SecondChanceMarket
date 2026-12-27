@@ -42,9 +42,9 @@ def test_checkout_keeps_money_on_platform(env):
     fake.sessions[sid].payment_status = "paid"
     c.get(f"/api/checkout/status/{sid}", headers=buyer)
     tx = c.get("/api/transactions", headers=seller).json()[0]
-    assert tx["payout_status"] == "held" and tx["seller_net"] == 18.99 and fake.transfers == []
+    assert tx["payout_status"] == "held" and tx["seller_net"] == 19.99 and tx["total"] == 21.69 and fake.transfers == []
     e = c.get("/api/users/me/earnings", headers=seller).json()
-    assert e["pending"] == 18.99 and e["to_pay"] == 0
+    assert e["pending"] == 19.99 and e["to_pay"] == 0
 
 
 def test_buyer_confirms_and_seller_is_paid_once(env):
@@ -59,7 +59,7 @@ def test_buyer_confirms_and_seller_is_paid_once(env):
     assert r.status_code == 200 and r.json()["payout_status"] == "released"
     assert len(fake.transfers) == 1
     t = fake.transfers[0]
-    assert t["amount"] == 9500 and t["destination"] == "acct_seller"
+    assert t["amount"] == 10000 and t["destination"] == "acct_seller"
     assert t["source_transaction"] == f"ch_pi_test_1" and t["idempotency_key"] == f"release-{tx_id}"
     assert c.post(f"/api/transactions/{tx_id}/confirm", headers=buyer).status_code == 400
     assert len(fake.transfers) == 1
@@ -263,3 +263,37 @@ def test_live_key_sets_aside_test_seller_accounts(env, monkeypatch):
     assert "stripe_account_id" not in t and t["stripe_test_account_id"] == "acct_test"
     assert t["stripe_charges_enabled"] is False
     assert run(users.find_one({"email": "l@example.com"}))["stripe_account_id"] == "acct_live"
+
+
+def test_buyer_fee_is_a_separate_line_and_the_seller_loses_nothing(env):
+    c, fake = env
+    assert [server.core.buyer_fee_cents(p) for p in (100, 1000, 1999, 2000, 5000)] == [75, 120, 170, 170, 320]
+    seller, _ = register(c, "Seller", "seller@example.com")
+    buyer, _ = register(c, "Buyer", "b@example.com")
+    lid = make_listing(c, seller, price=20)
+    sid = checkout(c, buyer, lid).json()["session_id"]
+    assert [i["price_data"]["unit_amount"] for i in fake.sessions[sid].kwargs["line_items"]] == [2000, 170]
+    fake.sessions[sid].payment_status = "paid"
+    c.get(f"/api/checkout/status/{sid}", headers=buyer)
+    e = c.get("/api/users/me/earnings", headers=seller).json()
+    assert (e["total_sales"], e["total_commission"], e["total_net"], e["commission_rate"]) == (20, 0, 20, 0)
+
+
+def test_older_sales_keep_their_terms(env):
+    import asyncio
+    c, _ = env
+    seller, sid = register(c, "Seller", "seller@example.com")
+    asyncio.get_event_loop().run_until_complete(server.db.transactions.insert_one(
+        {"id": "old", "seller_id": sid, "buyer_id": "x", "price": 40, "commission": 2, "seller_net": 38,
+         "payout_status": "released", "created_at": "2026-12-26"}))
+    e = c.get("/api/users/me/earnings", headers=seller).json()
+    assert (e["total_commission"], e["total_net"]) == (2, 38)
+
+
+def test_older_apps_never_charge_a_fee_they_did_not_show(env):
+    c, fake = env
+    seller, _ = register(c, "Seller", "seller@example.com")
+    buyer, _ = register(c, "Buyer", "b@example.com")
+    lid = make_listing(c, seller, price=20)
+    sid = c.post("/api/checkout/create", headers=buyer, json={"listing_id": lid}).json()["session_id"]
+    assert [i["price_data"]["unit_amount"] for i in fake.sessions[sid].kwargs["line_items"]] == [2000]

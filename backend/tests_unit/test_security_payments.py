@@ -128,7 +128,7 @@ def make_listing(c, headers, price=50, ready=True):
 
 def checkout(c, headers, listing_id):
     return c.post("/api/checkout/create", headers=headers,
-                  json={"listing_id": listing_id, "origin_url": "https://evil.example"})
+                  json={"listing_id": listing_id, "origin_url": "https://evil.example", "buyer_fee_shown": True})
 
 
 def test_seed_endpoints_removed(env):

@@ -278,7 +278,7 @@ def _connect_status_response(user: dict, status: Optional[dict] = None) -> dict:
         "payouts_enabled": status.get("stripe_payouts_enabled", user.get("stripe_payouts_enabled", False)),
         "details_submitted": status.get("stripe_details_submitted", user.get("stripe_details_submitted", False)),
         "ready": has_account and charges,
-        "commission_rate": COMMISSION_RATE,
+        "commission_rate": 0,  # nothing is kept from the seller (read by older app versions)
     }
 
 
@@ -341,12 +341,12 @@ async def stripe_connect_dashboard(user=Depends(get_current_user)):
 
 @api_router.get("/users/me/earnings")
 async def my_earnings(user=Depends(get_current_user)):
-    """What the seller earned: price, SCM commission and net amount for each sale."""
+    """What the seller earned: price, amount kept from the seller and net amount for each sale."""
     sales = await db.transactions.find({"seller_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
     items = []
     for t in sales:
-        commission = t.get("commission", 0)
-        net = t.get("seller_net", round(t.get("price", 0) - commission, 2))
+        net = t.get("seller_net", round(t.get("price", 0) - t.get("commission", 0), 2))
+        commission = round(t.get("price", 0) - net, 2)  # kept from the seller: only on older sales
         items.append({
             "transaction_id": t["id"], "listing_title": t.get("listing_title", ""),
             "price": t.get("price", 0), "commission": commission, "seller_net": net,
@@ -356,7 +356,7 @@ async def my_earnings(user=Depends(get_current_user)):
         })
     counted = [i for i in items if i["payout_status"] != PAYOUT_REFUNDED]
     return {
-        "commission_rate": COMMISSION_RATE,
+        "commission_rate": 0,  # nothing is kept from the seller (read by older app versions)
         "auto_release_days": AUTO_RELEASE_DAYS,
         "total_sales": round(sum(i["price"] for i in counted), 2),
         "total_commission": round(sum(i["commission"] for i in counted), 2),

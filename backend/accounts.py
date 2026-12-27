@@ -37,8 +37,8 @@ async def register(data: UserRegister):
         # Fallback to Italian province coordinates
         lat, lng = find_province_coords(data.regione, data.provincia)
     else:
-        # Default coordinates (Rome)
-        lat, lng = 41.9028, 12.4964
+        # Unknown: 0,0 keeps this person's listings out of "nearest" instead of placing them in Rome
+        lat, lng = 0, 0
     
     # Build neighborhood string
     if data.citta and data.paese:
@@ -390,6 +390,9 @@ async def get_user_profile(user_id: str):
         "regione": user.get("regione", ""),
         "provincia": user.get("provincia", ""),
         "created_at": user.get("created_at", ""),
+        "avatar": user.get("avatar"),
+        "rating_avg": user.get("rating_avg", 0),
+        "rating_count": user.get("rating_count", 0),
         "listings_count": listings_count,
         "sales_count": sales_count
     }

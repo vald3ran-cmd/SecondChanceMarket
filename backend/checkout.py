@@ -101,13 +101,14 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
     if reserved.modified_count != 1:
         raise HTTPException(status_code=409, detail="Qualcuno sta già acquistando questo articolo. Riprova tra poco.")
 
-    # Commission model: the buyer pays only the price; SCM keeps COMMISSION_RATE
-    # from the seller's amount, Stripe fees included (paid by SCM out of the commission).
+    # The buyer pays price + protection fee; the seller receives the whole price. SCM keeps the fee
+    # and pays Stripe out of it. Sales store their own amounts, so older ones keep the old terms.
     price_cents = int(round(price * 100))
-    fee_cents = int(round(price_cents * COMMISSION_RATE))
+    # App versions that do not show the fee never charge it: nobody pays more than what they saw.
+    fee_cents = buyer_fee_cents(price_cents) if data.buyer_fee_shown else 0
     commission = fee_cents / 100
-    total = price_cents / 100
-    seller_net = (price_cents - fee_cents) / 100
+    total = (price_cents + fee_cents) / 100
+    seller_net = price_cents / 100
 
     # Escrow (separate charges and transfers): the payment lands on the SCM account and is
     # transferred to the seller only after the handover (see _release_payout).
@@ -140,7 +141,17 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
                     'unit_amount': price_cents,  # Stripe uses cents
                 },
                 'quantity': 1,
-            }],
+            }] + ([{
+                'price_data': {
+                    'currency': 'eur',
+                    'product_data': {
+                        'name': 'Protezione acquisti',
+                        'description': 'Pagamento custodito fino al ritiro e rimborso se qualcosa non va',
+                    },
+                    'unit_amount': fee_cents,
+                },
+                'quantity': 1,
+            }] if fee_cents else []),
             mode='payment',
             customer_email=user["email"],
             payment_intent_data=payment_intent_data,

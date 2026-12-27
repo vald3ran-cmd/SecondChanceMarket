@@ -125,7 +125,16 @@ import stripe
 # --- Constants ---
 CATEGORIES = ["Elettronica", "Abbigliamento", "Casa & Arredamento", "Sport & Tempo Libero", "Libri & Media", "Altro"]
 CONDITIONS = ["Nuovo", "Come nuovo", "Buono", "Discreto", "Da riparare"]
-COMMISSION_RATE = 0.05
+
+# Buyer protection: the buyer pays price + fee, the seller receives the whole price.
+# The app shows the same amount before paying (src/fees.ts): keep the two in step.
+BUYER_FEE_FIXED_CENTS = 70
+BUYER_FEE_PERCENT = 5
+
+
+def buyer_fee_cents(price_cents: int) -> int:
+    return BUYER_FEE_FIXED_CENTS + (price_cents * BUYER_FEE_PERCENT + 50) // 100
+
 
 # Escrow: the buyer's money stays on the SCM Stripe account until the item is handed over.
 # After the seller marks the item as handed over, the buyer has this many days to confirm

@@ -55,6 +55,7 @@ class PurchaseRequest(BaseModel):
     listing_id: str
     origin_url: str = ""  # ignored: kept for older app versions
     offer_id: Optional[str] = None  # pay the price of an accepted offer
+    buyer_fee_shown: bool = False  # the app has shown price + buyer protection before paying
 
 class PasswordResetRequest(BaseModel):
     email: str

@@ -47,6 +47,13 @@ def _cover(listing: dict) -> str:
     return (thumbs[0] if thumbs else None) or (images[0] if images else "")
 
 
+def _public(listing: dict) -> dict:
+    """The seller's coordinates can be their home: other people only get a rounded distance."""
+    listing.pop("latitude", None)
+    listing.pop("longitude", None)
+    return listing
+
+
 def payouts_ready(user: Optional[dict]) -> bool:
     """A seller can be paid only with a Stripe account that can receive transfers."""
     return bool(user and user.get("stripe_account_id") and user.get("stripe_charges_enabled"))
@@ -145,6 +152,7 @@ async def get_listings(
     def light(items):
         for l in items:
             l["images"] = [_cover(l)] if _cover(l) else []
+            _public(l)
         return items
 
     if latitude is None or longitude is None:
@@ -162,8 +170,11 @@ async def get_listings(
     for l in candidates:
         d = haversine_distance(latitude, longitude, l.get("latitude", 0), l.get("longitude", 0))
         if d <= radius_km:
-            l["distance_km"] = round(d, 1)
-            nearby.append(l)
+            l["distance_km"] = max(1, round(d))
+            nearby.append((d, l))
+    if sort == "nearest":
+        nearby.sort(key=lambda pair: pair[0])
+    nearby = [l for _, l in nearby]
     return light(nearby[skip:skip + limit])
 
 @api_router.get("/listings/{listing_id}")
@@ -172,7 +183,10 @@ async def get_listing(listing_id: str):
     listing = await db.listings.find_one({"id": listing_id}, {"_id": 0})
     if not listing:
         raise HTTPException(status_code=404, detail="Annuncio non trovato")
-    return listing
+    seller = await db.users.find_one({"id": listing["seller_id"]}, {"_id": 0, "rating_avg": 1, "rating_count": 1}) or {}
+    listing["seller_rating_avg"] = seller.get("rating_avg", 0)
+    listing["seller_rating_count"] = seller.get("rating_count", 0)
+    return _public(listing)
 
 @api_router.put("/listings/{listing_id}")
 async def update_listing(listing_id: str, data: ListingUpdate, user=Depends(get_current_user)):

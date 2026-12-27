@@ -65,13 +65,13 @@ def test_offer_accepted_and_paid_at_offer_price(env):
     chat = c.get(f"/api/chats/{offer['chat_id']}", headers=buyer).json()
     assert chat["offers"][0]["can_pay"] is True
     assert [m.get("type") for m in chat["messages"]] == ["offer", "offer_update"]
-    r = c.post("/api/checkout/create", headers=buyer, json={"listing_id": lid, "offer_id": offer["id"]})
+    r = c.post("/api/checkout/create", headers=buyer, json={"listing_id": lid, "offer_id": offer["id"], "buyer_fee_shown": True})
     sid = r.json()["session_id"]
     assert fake.sessions[sid].kwargs["line_items"][0]["price_data"]["unit_amount"] == 4000
     fake.sessions[sid].payment_status = "paid"
     c.get(f"/api/checkout/status/{sid}", headers=buyer)
     tx = c.get("/api/transactions", headers=seller).json()[0]
-    assert tx["price"] == 40 and tx["commission"] == 2 and tx["seller_net"] == 38 and tx["list_price"] == 50
+    assert tx["price"] == 40 and tx["commission"] == 2.7 and tx["total"] == 42.7 and tx["seller_net"] == 40 and tx["list_price"] == 50
     assert c.get(f"/api/chats/{offer['chat_id']}", headers=buyer).json()["offers"][0]["status"] == "used"
 
 
