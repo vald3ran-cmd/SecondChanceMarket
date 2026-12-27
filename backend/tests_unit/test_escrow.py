@@ -42,7 +42,7 @@ def test_checkout_keeps_money_on_platform(env):
     fake.sessions[sid].payment_status = "paid"
     c.get(f"/api/checkout/status/{sid}", headers=buyer)
     tx = c.get("/api/transactions", headers=seller).json()[0]
-    assert tx["payout_status"] == "held" and tx["seller_net"] == 19.99 and tx["total"] == 21.69 and fake.transfers == []
+    assert tx["payout_status"] == "held" and tx["seller_net"] == 19.99 and tx["total"] == 21.09 and fake.transfers == []
     e = c.get("/api/users/me/earnings", headers=seller).json()
     assert e["pending"] == 19.99 and e["to_pay"] == 0
 
@@ -267,12 +267,12 @@ def test_live_key_sets_aside_test_seller_accounts(env, monkeypatch):
 
 def test_buyer_fee_is_a_separate_line_and_the_seller_loses_nothing(env):
     c, fake = env
-    assert [server.core.buyer_fee_cents(p) for p in (100, 1000, 1999, 2000, 5000)] == [75, 120, 170, 170, 320]
+    assert [server.core.buyer_fee_cents(p) for p in (100, 1000, 1999, 2000, 5000)] == [53, 80, 110, 110, 200]
     seller, _ = register(c, "Seller", "seller@example.com")
     buyer, _ = register(c, "Buyer", "b@example.com")
     lid = make_listing(c, seller, price=20)
     sid = checkout(c, buyer, lid).json()["session_id"]
-    assert [i["price_data"]["unit_amount"] for i in fake.sessions[sid].kwargs["line_items"]] == [2000, 170]
+    assert [i["price_data"]["unit_amount"] for i in fake.sessions[sid].kwargs["line_items"]] == [2000, 110]
     fake.sessions[sid].payment_status = "paid"
     c.get(f"/api/checkout/status/{sid}", headers=buyer)
     e = c.get("/api/users/me/earnings", headers=seller).json()

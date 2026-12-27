@@ -71,7 +71,7 @@ def test_offer_accepted_and_paid_at_offer_price(env):
     fake.sessions[sid].payment_status = "paid"
     c.get(f"/api/checkout/status/{sid}", headers=buyer)
     tx = c.get("/api/transactions", headers=seller).json()[0]
-    assert tx["price"] == 40 and tx["commission"] == 2.7 and tx["total"] == 42.7 and tx["seller_net"] == 40 and tx["list_price"] == 50
+    assert tx["price"] == 40 and tx["commission"] == 1.7 and tx["total"] == 41.7 and tx["seller_net"] == 40 and tx["list_price"] == 50
     assert c.get(f"/api/chats/{offer['chat_id']}", headers=buyer).json()["offers"][0]["status"] == "used"
 
 

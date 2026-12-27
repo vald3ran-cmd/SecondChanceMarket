@@ -58,9 +58,9 @@ def test_shipped_sale_from_payment_to_release(env):
     c, fake = env
     seller, _, buyer, _ = pair(c)
     tx, s = buy_shipped(c, fake, seller, buyer)
-    assert [i["price_data"]["unit_amount"] for i in s.kwargs["line_items"]] == [2000, 170, 690]
+    assert [i["price_data"]["unit_amount"] for i in s.kwargs["line_items"]] == [2000, 110, 690]
     assert s.kwargs["shipping_address_collection"] == {"allowed_countries": ["IT"]}
-    assert (tx["total"], tx["seller_net"], tx["commission"]) == (28.6, 26.9, 1.7)
+    assert (tx["total"], tx["seller_net"], tx["commission"]) == (28.0, 26.9, 1.1)
     assert tx["shipping_address"]["city"] == "Fabriano" and tx["shipping_address"]["phone"] == "+39333"
     assert tx["can_ship"] and not tx["can_hand_over"]
     url = f"/api/transactions/{tx['id']}"

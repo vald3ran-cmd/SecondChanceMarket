@@ -128,8 +128,8 @@ CONDITIONS = ["Nuovo", "Come nuovo", "Buono", "Discreto", "Da riparare"]
 
 # Buyer protection: the buyer pays price + fee, the seller receives the whole price.
 # The app shows the same amount before paying (src/fees.ts): keep the two in step.
-BUYER_FEE_FIXED_CENTS = 70
-BUYER_FEE_PERCENT = 5
+BUYER_FEE_FIXED_CENTS = 50
+BUYER_FEE_PERCENT = 3
 
 
 def buyer_fee_cents(price_cents: int) -> int:
