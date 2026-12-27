@@ -1,4 +1,5 @@
 """Money in custody until the handover: release to the seller, disputes, Stripe Connect onboarding, earnings."""
+import balance
 import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
@@ -77,15 +78,16 @@ async def _release_payout(tx: dict, allowed=(PAYOUT_HANDED_OVER,), by: str = "au
                   "released_by": by},
          "$unset": {"payout_error": "", "payout_error_at": "", "auto_release_at": ""}},
     )
+    await balance.mark_credit(claimed["seller_id"])
     seller = await db.users.find_one({"id": claimed["seller_id"]}, {"_id": 0, "email": 1, "name": 1})
     if seller:
         core.send_email(seller["email"], f"Pagamento sbloccato: {claimed['listing_title']}",
-                   f"<p>Ciao {esc(seller.get('name'))},</p><p>Abbiamo trasferito {claimed['seller_net']:.2f} € per "
-                   f"\"{esc(claimed['listing_title'])}\" sul tuo account Stripe. Arriveranno sul tuo conto "
-                   f"con il prossimo bonifico di Stripe.</p>")
+                   f"<p>Ciao {esc(seller.get('name'))},</p><p>{claimed['seller_net']:.2f} € per "
+                   f"\"{esc(claimed['listing_title'])}\" sono nel tuo saldo. Puoi trasferirli in banca "
+                   f"dall'app, in Profilo, Incassi e pagamenti.</p>")
     await _post_system_message(claimed["id"], "Pagamento sbloccato: il venditore ha ricevuto il denaro. Grazie!")
     core.notify(claimed["seller_id"], "Pagamento sbloccato",
-           f"{claimed['seller_net']:.2f} € per \"{claimed['listing_title']}\" sono sul tuo account Stripe.",
+           f"{claimed['seller_net']:.2f} € per \"{claimed['listing_title']}\" sono nel tuo saldo.",
            {"type": "earnings"})
     return await db.transactions.find_one({"id": claimed["id"]}, {"_id": 0})
 
@@ -108,6 +110,10 @@ async def _payout_loop():
             await release_due_payouts()
         except Exception as e:
             logger.error(f"Rilascio automatico pagamenti fallito: {e}")
+        try:
+            await balance.run_balance_jobs()
+        except Exception as e:
+            logger.error(f"Bonifici automatici falliti: {e}")
         await asyncio.sleep(600)
 
 
@@ -372,11 +378,13 @@ async def stripe_connect_onboard(user=Depends(get_current_user)):
                 capabilities={"card_payments": {"requested": True}, "transfers": {"requested": True}},
                 business_type="individual",
                 business_profile={"product_description": "Vendita di oggetti usati su Second Chance Market"},
+                settings={"payouts": {"schedule": {"interval": "manual"}}},  # see balance.py
                 metadata={"user_id": user["id"]},
             )
             account_id = account.id
             await db.users.update_one({"id": user["id"]}, {"$set": {
-                "stripe_account_id": account_id, "stripe_account_live": stripe_is_live()}})
+                "stripe_account_id": account_id, "stripe_account_live": stripe_is_live(),
+                "payout_schedule_account": account_id}})
         link = stripe.AccountLink.create(
             account=account_id,
             refresh_url=f"{PUBLIC_BASE_URL}/connect-refresh",

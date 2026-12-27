@@ -1,4 +1,5 @@
 """Sign-up, login, password reset, profile, location, avatar, push tokens, account deletion."""
+import balance
 import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
@@ -293,6 +294,17 @@ async def delete_account(user=Depends(get_current_user)):
     if open_payout:
         raise HTTPException(status_code=400, detail="Hai una vendita o un acquisto non ancora concluso "
                                                     "(pagamento in custodia). Concludilo prima di eliminare l'account.")
+
+    if user.get("stripe_account_id"):
+        # From now on Stripe sends whatever is on the balance to the bank by itself.
+        try:
+            await balance.set_payout_schedule(user["stripe_account_id"], "daily")
+        except (stripe.InvalidRequestError, stripe.PermissionError) as e:
+            logger.error(f"Account Stripe di {user_id} non raggiungibile, eliminazione proseguita: {e}")
+        except Exception as e:
+            logger.error(f"Saldo di {user_id} non sbloccato: {e}")
+            raise HTTPException(status_code=503, detail="Non riusciamo a contattare Stripe per trasferire il tuo "
+                                                        "saldo. Riprova tra poco.")
 
     photos = []
     async for l in db.listings.find({"seller_id": user_id, "status": {"$in": ["active", "removed"]}},

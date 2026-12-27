@@ -12,6 +12,7 @@ import accounts  # noqa: F401
 import listings  # noqa: F401
 import chat  # noqa: F401
 import escrow  # noqa: F401
+import balance  # noqa: F401
 import checkout  # noqa: F401
 import valuations  # noqa: F401
 import community  # noqa: F401

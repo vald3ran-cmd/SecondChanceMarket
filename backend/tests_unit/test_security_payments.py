@@ -72,6 +72,28 @@ def env(monkeypatch):
         fake.expired.append(sid)
     monkeypatch.setattr(server.stripe.checkout.Session, "expire", staticmethod(expire))
     fake.fail_transfer = False
+    fake.reversal_args, fake.payouts, fake.schedules = [], [], []
+    fake.balance = {"available": 0, "pending": 0}
+    fake.payout_status, fake.fail_payout, fake.fail_schedule = "pending", False, None
+
+    def payout_create(**k):
+        if fake.fail_payout:
+            raise RuntimeError("no external account")
+        fake.payouts.append(k)
+        fake.balance["available"] -= k["amount"]
+        return {"id": f"po_{len(fake.payouts)}", "status": "pending", "arrival_date": 1800000000}
+
+    def account_modify(account, **k):
+        if fake.fail_schedule:
+            raise fake.fail_schedule
+        fake.schedules.append((account, k["settings"]["payouts"]["schedule"]["interval"]))
+
+    monkeypatch.setattr(server.stripe.Balance, "retrieve", staticmethod(lambda stripe_account: {
+        k: [{"amount": v, "currency": "eur"}] for k, v in fake.balance.items()}))
+    monkeypatch.setattr(server.stripe.Payout, "create", staticmethod(payout_create))
+    monkeypatch.setattr(server.stripe.Payout, "retrieve",
+                        staticmethod(lambda pid, stripe_account: {"id": pid, "status": fake.payout_status}))
+    monkeypatch.setattr(server.stripe.Account, "modify", staticmethod(account_modify))
 
     def transfer_create(**k):
         if fake.fail_transfer:
@@ -85,7 +107,8 @@ def env(monkeypatch):
 
     monkeypatch.setattr(server.stripe.Transfer, "create", staticmethod(transfer_create))
     monkeypatch.setattr(server.stripe.Transfer, "create_reversal",
-                        staticmethod(lambda tid, **k: fake.reversals.append(tid) or types.SimpleNamespace(id="trr_1")))
+                        staticmethod(lambda tid, **k: fake.reversals.append(tid) or fake.reversal_args.append(k)
+                                     or types.SimpleNamespace(id="trr_1")))
     monkeypatch.setattr(server.stripe.Refund, "create", staticmethod(refund_create))
     monkeypatch.setattr(server.stripe.PaymentIntent, "retrieve",
                         staticmethod(lambda pi: types.SimpleNamespace(id=pi, latest_charge=f"ch_{pi}")))
