@@ -2,6 +2,7 @@
 import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
+from moderation import check_text, ensure_not_blocked, has_blocked
 from listings import _cover
 from escrow import _public_transaction
 
@@ -62,6 +63,7 @@ async def open_listing_chat(listing_id: str, user=Depends(get_confirmed_user)):
         raise HTTPException(status_code=404, detail="Annuncio non trovato")
     if listing["seller_id"] == user["id"]:
         raise HTTPException(status_code=400, detail="È un tuo annuncio")
+    await ensure_not_blocked(user, listing["seller_id"])
     existing = await db.chats.find_one({"listing_id": listing_id, "buyer_id": user["id"]}, {"_id": 0, "id": 1})
     if not existing and listing.get("status") not in ("active", "reserved"):
         raise HTTPException(status_code=400, detail="Questo annuncio non è più disponibile")
@@ -85,6 +87,9 @@ async def get_chats(without_offers: bool = False, user=Depends(get_current_user)
     chats = await db.chats.find(
         query, {"_id": 0, "messages": {"$slice": -20 if without_offers else -1}}
     ).sort([("last_message_at", -1), ("created_at", -1)]).to_list(200)
+    # Conversations with blocked people disappear, except when there is a sale to finish or look up.
+    chats = [c for c in chats if c.get("transaction_id")
+             or not has_blocked(user, c["seller_id"] if c["buyer_id"] == user["id"] else c["buyer_id"])]
     for chat in chats:
         if without_offers:
             chat["messages"] = [m for m in chat["messages"] if m.get("type") not in OFFER_MESSAGE_TYPES][-1:]
@@ -110,6 +115,7 @@ async def get_chat(chat_id: str, user=Depends(get_current_user)):
     chat["listing_price"] = listing.get("price") if listing else None
     offers = await db.offers.find({"chat_id": chat_id}, {"_id": 0}).sort("created_at", 1).to_list(100)
     chat["offers"] = [_public_offer(o, user) for o in offers]
+    chat["blocked_by_me"] = has_blocked(user, chat["seller_id"] if chat["buyer_id"] == user["id"] else chat["buyer_id"])
     return chat
 
 
@@ -123,9 +129,11 @@ async def send_message(chat_id: str, data: MessageCreate, user=Depends(get_confi
     text = (data.text or "").strip()
     if not text or len(text) > MAX_MESSAGE_LEN:
         raise HTTPException(status_code=400, detail=f"Il messaggio deve avere tra 1 e {MAX_MESSAGE_LEN} caratteri")
+    check_text(text)
+    other = chat["seller_id"] if user["id"] == chat["buyer_id"] else chat["buyer_id"]
+    await ensure_not_blocked(user, other)
     message = _chat_message(user["id"], user["name"], text)
     await _push_message(chat_id, message)
-    other = chat["seller_id"] if user["id"] == chat["buyer_id"] else chat["buyer_id"]
     core.notify(other, user["name"], text[:140], {"type": "chat", "chat_id": chat_id})
     return message
 
@@ -187,6 +195,7 @@ async def make_offer(listing_id: str, data: OfferCreate, user=Depends(get_confir
         raise HTTPException(status_code=400, detail="Questo annuncio non è disponibile")
     if listing["seller_id"] == user["id"]:
         raise HTTPException(status_code=400, detail="Non puoi fare offerte sul tuo annuncio")
+    await ensure_not_blocked(user, listing["seller_id"])
     amount = round(float(data.amount), 2)
     if not math.isfinite(amount) or amount < 1:
         raise HTTPException(status_code=400, detail="L'offerta minima è 1 €")

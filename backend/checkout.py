@@ -2,6 +2,7 @@
 import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
+from moderation import ensure_not_blocked
 from listings import _cover, payouts_ready, release_expired_reservations
 from chat import _get_or_create_listing_chat, _chat_message, _push_message
 from escrow import _payment_intent_for
@@ -75,6 +76,7 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         raise HTTPException(status_code=404, detail="Annuncio non disponibile")
     if listing["seller_id"] == user["id"]:
         raise HTTPException(status_code=400, detail="Non puoi acquistare il tuo annuncio")
+    await ensure_not_blocked(user, listing["seller_id"])
     seller = await db.users.find_one({"id": listing["seller_id"]}, {"_id": 0, "stripe_account_id": 1,
                                                                      "stripe_charges_enabled": 1})
     if not payouts_ready(seller):

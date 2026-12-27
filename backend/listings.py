@@ -2,6 +2,7 @@
 import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
+from moderation import check_text, get_optional_user
 
 
 # --- Listing Routes ---
@@ -65,6 +66,7 @@ async def create_listing(data: ListingCreate, user=Depends(get_confirmed_user)):
     if data.condition not in CONDITIONS:
         raise HTTPException(status_code=400, detail="Condizione non valida")
     validate_listing_fields(data.title, data.description, data.price)
+    check_text(data.title, data.description)
     listing_id = str(uuid.uuid4())
     images, thumbnails = await _store_photos(data.images, listing_id)
     listing = {
@@ -102,6 +104,7 @@ async def get_listings(
     skip: int = 0,
     limit: int = 20,
     seller_id: Optional[str] = None,
+    user=Depends(get_optional_user),
 ):
     await release_expired_reservations()
     query: dict = {"status": "active"}
@@ -127,6 +130,8 @@ async def get_listings(
         query["seller_id"] = seller_id
         # A seller's page also shows what is reserved or already sold
         query["status"] = {"$in": ["active", "reserved", "sold"]}
+    elif user and user.get("blocked_ids"):
+        query["seller_id"] = {"$nin": user["blocked_ids"]}
 
     sort_field = [("created_at", -1)]
     if sort == "price_asc":
@@ -183,6 +188,7 @@ async def update_listing(listing_id: str, data: ListingUpdate, user=Depends(get_
     if data.condition is not None and data.condition not in CONDITIONS:
         raise HTTPException(status_code=400, detail="Condizione non valida")
     validate_listing_fields(data.title, data.description, data.price)
+    check_text(data.title, data.description)
     update_data = {k: v for k, v in data.dict().items() if v is not None}
     removed_photos = []
     if "images" in update_data:

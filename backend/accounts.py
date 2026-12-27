@@ -2,6 +2,7 @@
 import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
+from moderation import check_text
 from listings import payouts_ready
 
 
@@ -19,6 +20,7 @@ async def register(data: UserRegister):
     data.email = data.email.strip()
     if not data.name or len(data.name) > 80:
         raise HTTPException(status_code=400, detail="Nome non valido")
+    check_text(data.name)
     if not EMAIL_RE.match(data.email) or len(data.email) > 254:
         raise HTTPException(status_code=400, detail="Email non valida")
     if len(data.password) < 6:
@@ -325,6 +327,7 @@ async def delete_account(user=Depends(get_current_user)):
     await db.valuations.delete_many({"user_id": user_id})
 
     await db.users.delete_one({"id": user_id})
+    await db.users.update_many({"blocked_ids": user_id}, {"$pull": {"blocked_ids": user_id}})
 
     logger.info(f"Account deleted: {user_id}")
     return {"message": "Account eliminato con successo"}

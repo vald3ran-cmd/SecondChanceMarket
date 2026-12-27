@@ -2,6 +2,7 @@
 import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
+from moderation import check_text
 
 
 # --- Reports Routes ---
@@ -78,6 +79,7 @@ async def create_rating(data: RatingCreate, user=Depends(get_current_user)):
     """Create a rating for a completed transaction"""
     if not 1 <= data.rating <= 5:
         raise HTTPException(status_code=400, detail="La valutazione deve essere tra 1 e 5")
+    check_text(data.comment)
     
     # Find the transaction
     transaction = await db.transactions.find_one({"id": data.transaction_id, "status": "completed"})
