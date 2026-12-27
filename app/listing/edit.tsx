@@ -12,7 +12,7 @@ import { api } from '../../src/api';
 import { showPermissionAlert } from '../../src/permissions';
 import { DeliveryFields } from '../../src/components/DeliveryFields';
 import { canPickUp, deliveryError, deliveryPayload, EMPTY_DELIVERY } from '../../src/delivery';
-import { parseAmount } from '../../src/fees';
+import { parseAmount, PAYOUT_NOTE } from '../../src/fees';
 import { COLORS, SPACING, RADIUS, SHADOW, FONTS } from '../../src/theme';
 
 const CATEGORIES = ['Elettronica', 'Abbigliamento', 'Casa & Arredamento', 'Sport & Tempo Libero', 'Libri & Media', 'Altro'];
@@ -279,7 +279,7 @@ export default function EditListingScreen() {
             placeholderTextColor={COLORS.text.muted}
             keyboardType="decimal-pad"
           />
-          <Text style={styles.priceHint}>Incassi tutto il prezzo. Chi compra paga in più 0,50 € + 3% di protezione acquisti.</Text>
+          <Text style={styles.priceHint}>Incassi tutto il prezzo. Chi compra paga in più 0,50 € + 3% di protezione acquisti. {PAYOUT_NOTE}</Text>
 
           {/* Category */}
           <Text style={styles.label}>Categoria</Text>

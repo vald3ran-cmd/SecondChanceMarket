@@ -6,6 +6,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react-native';
 import { api } from '../src/api';
 import { useAuth } from '../src/auth';
+import { euro } from '../src/checkout';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../src/theme';
 
 type Sale = {
@@ -17,13 +18,27 @@ const PAYOUT_LABEL: Record<string, string> = {
   held: 'In custodia: consegna l\'oggetto',
   handed_over: 'Consegnato: in attesa di conferma',
   releasing: 'In trasferimento',
-  released: 'Accreditato su Stripe',
+  released: 'Nel saldo',
   disputed: 'Contestato: pagamento sospeso',
   refunded: 'Annullato e rimborsato',
   transferred: 'Accreditato su Stripe',
   to_pay: 'In attesa di pagamento',
   paid_manually: 'Pagato',
 };
+
+type Balance = {
+  available: number; pending: number; fee: number; can_withdraw: boolean; free_from: number; small_payout_fee: number;
+  min_payout: number; auto_payout_at: string | null; hold_days: number;
+  last_payout: { amount: number; status: string; arrival_date: string } | null;
+};
+
+const longDay = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' });
+
+function payoutLine(p: NonNullable<Balance['last_payout']>): string {
+  if (p.status === 'failed' || p.status === 'canceled') return `Il bonifico di ${euro(p.amount)} non è riuscito: il denaro è di nuovo nel saldo. Controlla l'IBAN su Stripe.`;
+  if (p.status === 'paid') return `Ultimo bonifico: ${euro(p.amount)}, arrivo previsto ${longDay(p.arrival_date)}.`;
+  return `Bonifico di ${euro(p.amount)} in viaggio: arrivo previsto ${longDay(p.arrival_date)}.`;
+}
 
 export default function EarningsScreen() {
   const router = useRouter();
@@ -32,12 +47,15 @@ export default function EarningsScreen() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<any>(null);
   const [earnings, setEarnings] = useState<any>(null);
+  const [balance, setBalance] = useState<Balance | null>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [s, e] = await Promise.all([api.connectStatus(), api.getEarnings()]);
+      const [s, e, b] = await Promise.all([api.connectStatus(), api.getEarnings(), api.getBalance().catch(() => null)]);
       setStatus(s);
       setEarnings(e);
+      setBalance(b);
       refreshUser();  // payouts_ready decides whether the user can publish
     } catch (err: any) {
       Alert.alert('Errore', err.message || 'Impossibile caricare gli incassi');
@@ -68,6 +86,31 @@ export default function EarningsScreen() {
     }
   }
 
+  function confirmWithdraw() {
+    if (!balance) return;
+    const { available, fee, free_from, hold_days } = balance;
+    Alert.alert(
+      'Trasferisci in banca',
+      fee > 0
+        ? `Saldo ${euro(available)}, commissione ${euro(fee)}. Sul tuo conto arrivano ${euro(available - fee)}.\n\nÈ gratis da ${euro(free_from)} in su, oppure se aspetti il bonifico automatico dopo ${hold_days} giorni.`
+        : `Sul tuo conto arrivano ${euro(available)}, senza commissione.`,
+      [{ text: 'Annulla', style: 'cancel' }, { text: 'Trasferisci', onPress: () => withdraw(fee) }],
+    );
+  }
+
+  async function withdraw(fee: number) {
+    setWithdrawing(true);
+    try {
+      const r = await api.withdrawBalance(fee);
+      Alert.alert('Bonifico partito', `${euro(r.amount)} verso il tuo conto, arrivo previsto ${longDay(r.arrival_date)}.`);
+    } catch (err: any) {
+      Alert.alert('Bonifico non partito', err.message || 'Riprova tra poco');
+    } finally {
+      await load();
+      setWithdrawing(false);
+    }
+  }
+
   if (loading) {
     return <View style={styles.center}><ActivityIndicator color={COLORS.brand.primary} /></View>;
   }
@@ -95,12 +138,12 @@ export default function EarningsScreen() {
           </View>
           <Text style={styles.cardText}>
             {ready
-              ? 'Puoi pubblicare annunci. Quando vendi, il pagamento resta in custodia fino alla consegna, poi arriva sul tuo conto Stripe e da lì sul tuo IBAN.'
+              ? 'Puoi pubblicare annunci. Quando vendi, il pagamento resta in custodia fino alla consegna, poi entra nel tuo saldo e da lì lo trasferisci sul tuo IBAN.'
               : 'Per pubblicare annunci e ricevere i soldi delle vendite inserisci i tuoi dati e il tuo IBAN su Stripe, il servizio di pagamento sicuro che usiamo. Serve una sola volta.'}
           </Text>
           <Text style={styles.cardText}>
             Pubblicare è gratis e quando vendi incassi tutto il prezzo: la protezione acquisti la paga chi compra.
-            Ricevi il denaro quando chi compra conferma, oppure in automatico {earnings?.auto_release_days ?? 3} giorni
+            Il denaro si sblocca quando chi compra conferma, oppure in automatico {earnings?.auto_release_days ?? 3} giorni
             dopo la consegna a mano o 14 giorni dopo la spedizione.
           </Text>
           <TouchableOpacity
@@ -116,6 +159,34 @@ export default function EarningsScreen() {
                 </Text>}
           </TouchableOpacity>
         </View>
+
+        {ready && balance && (
+          <View style={styles.card} testID="balance-card">
+            <Text style={styles.cardTitle}>Il tuo saldo</Text>
+            <Text style={styles.balanceValue}>{euro(balance.available)}</Text>
+            {balance.pending > 0 && (
+              <Text style={styles.cardText}>Altri {euro(balance.pending)} si potranno trasferire tra qualche giorno.</Text>
+            )}
+            {balance.last_payout && <Text style={styles.cardText}>{payoutLine(balance.last_payout)}</Text>}
+            <TouchableOpacity
+              testID="withdraw-btn"
+              style={[styles.button, (withdrawing || !balance.can_withdraw) && { opacity: 0.5 }]}
+              disabled={withdrawing || !balance.can_withdraw}
+              onPress={confirmWithdraw}
+            >
+              {withdrawing
+                ? <ActivityIndicator color={COLORS.text.inverse} />
+                : <Text style={styles.buttonText}>Trasferisci in banca</Text>}
+            </TouchableOpacity>
+            <Text style={styles.cardText}>
+              Gratis da {euro(balance.free_from)} in su. Sotto, il bonifico costa {euro(balance.small_payout_fee)} e serve un saldo di almeno {euro(balance.min_payout)}.
+              {balance.auto_payout_at
+                ? ` Se non fai nulla, il saldo parte da solo e gratis, a partire da: ${longDay(balance.auto_payout_at)}.`
+                : ` Il denaro fermo da ${balance.hold_days} giorni parte da solo, gratis.`}
+            </Text>
+          </View>
+        )}
+        {ready && !balance && <Text style={styles.empty}>Saldo non disponibile in questo momento. Riprova tra poco.</Text>}
 
         <View style={styles.summary}>
           <View style={styles.summaryItem}>
@@ -175,6 +246,7 @@ const styles = StyleSheet.create({
   cardText: { fontSize: 14, color: COLORS.text.secondary, marginTop: SPACING.sm, lineHeight: 20 },
   button: { backgroundColor: COLORS.brand.primary, borderRadius: RADIUS.full, paddingVertical: 14, alignItems: 'center', marginTop: SPACING.md },
   buttonText: { color: COLORS.text.inverse, fontWeight: '700', fontSize: 15 },
+  balanceValue: { fontSize: 32, fontWeight: '700', color: COLORS.brand.primary, marginTop: SPACING.sm },
   summary: { flexDirection: 'row', backgroundColor: '#FFFFFF', borderRadius: RADIUS.lg, padding: SPACING.md, marginBottom: SPACING.md, ...SHADOW.soft },
   summaryItem: { flex: 1, alignItems: 'center' },
   summaryValue: { fontSize: 16, fontWeight: '700', color: COLORS.text.primary },

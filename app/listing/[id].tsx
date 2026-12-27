@@ -15,7 +15,7 @@ import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
 import { payListing, euro } from '../../src/checkout';
 import { canPickUp, Delivery, DeliveryOptions, shippingCost } from '../../src/delivery';
-import { buyerFee, parseAmount, totalForBuyer } from '../../src/fees';
+import { buyerFee, parseAmount, PAYOUT_NOTE, totalForBuyer } from '../../src/fees';
 import { showSafetyMenu } from '../../src/safety';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../../src/theme';
 
@@ -340,9 +340,9 @@ export default function ListingDetailScreen() {
           )}
           {isOwner && !isSold && (
             <View style={styles.commissionInfo}>
-              <Text style={styles.commissionLabel}>Vendi senza trattenute</Text>
-              <Text style={styles.commissionTotal}>Riceverai: {euro(listing.price)}{listing.shipping && !!listing.shipping_price ? ` (+ ${euro(listing.shipping_price)} se spedisci)` : ''}</Text>
-              <Text style={styles.protectText}>Il pagamento ti arriva dopo la consegna, quando l’acquirente conferma.</Text>
+              <Text style={styles.commissionLabel}>Incassi tutto il prezzo</Text>
+              <Text style={styles.commissionTotal}>Nel tuo saldo: {euro(listing.price)}{listing.shipping && !!listing.shipping_price ? ` (+ ${euro(listing.shipping_price)} se spedisci)` : ''}</Text>
+              <Text style={styles.protectText}>Il pagamento ti arriva dopo la consegna, quando l’acquirente conferma. {PAYOUT_NOTE}</Text>
             </View>
           )}
         </View>

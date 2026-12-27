@@ -13,7 +13,7 @@ import { Watermark } from '../../src/components/Watermark';
 import { ConfirmEmailBanner } from '../../src/components/ConfirmEmailBanner';
 import { DeliveryFields } from '../../src/components/DeliveryFields';
 import { deliveryError, deliveryPayload, EMPTY_DELIVERY } from '../../src/delivery';
-import { parseAmount } from '../../src/fees';
+import { parseAmount, PAYOUT_NOTE } from '../../src/fees';
 import { ScreenBackground } from '../../src/components/ScreenBackground';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
@@ -257,7 +257,7 @@ export default function CreateScreen() {
             onChangeText={setPrice}
             keyboardType="decimal-pad"
           />
-          <Text style={styles.priceHint}>Incassi tutto il prezzo. Chi compra paga in più 0,50 € + 3% di protezione acquisti.</Text>
+          <Text style={styles.priceHint}>Incassi tutto il prezzo. Chi compra paga in più 0,50 € + 3% di protezione acquisti. {PAYOUT_NOTE}</Text>
 
           {/* Category */}
           <Text style={styles.label}>Categoria</Text>

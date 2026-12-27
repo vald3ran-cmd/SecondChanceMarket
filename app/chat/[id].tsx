@@ -222,7 +222,7 @@ export default function ChatDetailScreen() {
       default:
         icon = <CircleCheck size={18} color={COLORS.status.success} strokeWidth={1.8} />;
         title = 'Vendita conclusa';
-        body = seller ? `Hai ricevuto ${euro(tx.seller_net)} sul tuo conto Stripe.` : 'Grazie per aver usato Second Chance Market!';
+        body = seller ? `${euro(tx.seller_net)} sono nel tuo saldo. Li trasferisci in banca da Profilo, Incassi e pagamenti.` : 'Grazie per aver usato Second Chance Market!';
     }
     const done = ['released', 'transferred', 'paid_manually', 'to_pay'].includes(tx.payout_status);
     return (

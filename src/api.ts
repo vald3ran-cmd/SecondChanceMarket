@@ -76,6 +76,8 @@ export const api = {
   deleteAccount: () => request('/users/me', { method: 'DELETE' }),
   getUserRatings: (userId: string) => request(`/users/${userId}/ratings`),
   getEarnings: () => request('/users/me/earnings'),
+  getBalance: () => request('/users/me/balance'),
+  withdrawBalance: (fee: number) => request('/users/me/payout', { method: 'POST', body: JSON.stringify({ fee }) }),
 
   // Stripe Connect (seller payouts)
   connectOnboard: () => request('/stripe/connect/onboard', { method: 'POST' }),

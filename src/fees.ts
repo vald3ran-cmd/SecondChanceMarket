@@ -9,6 +9,9 @@ export function totalForBuyer(price: number, shippingPrice = 0): number {
   return Math.round((price + buyerFee(price) + shippingPrice) * 100) / 100;
 }
 
+/** Sending the seller balance to the bank. Same amounts as in the backend (balance.py) and in the rules. */
+export const PAYOUT_NOTE = 'Il bonifico è gratis da 35 € in su; sotto costa 2 €, oppure parte gratis da solo dopo 60 giorni.';
+
 /** Amount typed by hand: accepts the comma of the Italian keyboard. NaN when it is not a number. */
 export function parseAmount(text: string): number {
   const clean = text.trim().replace(',', '.');
