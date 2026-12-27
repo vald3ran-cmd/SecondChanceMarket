@@ -3,7 +3,7 @@ import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
 from moderation import ensure_not_blocked
-from listings import _cover, payouts_ready, release_expired_reservations
+from listings import _cover, delivery_options, payouts_ready, release_expired_reservations
 from chat import _get_or_create_listing_chat, _chat_message, _push_message
 from escrow import _payment_intent_for
 from valuations import _activate_valuation
@@ -36,6 +36,8 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
     await release_expired_reservations()
     stripe.api_key = STRIPE_API_KEY
     now = datetime.now(timezone.utc)
+    if data.delivery not in ("pickup", "shipping"):
+        raise HTTPException(status_code=400, detail="Modo di consegna non valido")
 
     # The same buyer coming back to an open checkout gets the same Stripe page.
     existing = await db.payment_transactions.find_one({
@@ -51,13 +53,14 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
             logger.error(f"Stripe retrieve failed: {e}")
             old_session = None
         if old_session is not None and old_session.payment_status == "paid":
-            await _mark_paid_and_complete(existing, getattr(old_session, "payment_intent", None))
+            await _mark_paid_and_complete(existing, old_session)
             raise HTTPException(status_code=400, detail="Hai già acquistato questo articolo")
-        same_offer = existing.get("offer_id") == data.offer_id
-        if old_session is not None and old_session.status == "open" and old_session.url and same_offer:
+        same_terms = (existing.get("offer_id") == data.offer_id
+                      and existing.get("delivery", "pickup") == data.delivery)
+        if old_session is not None and old_session.status == "open" and old_session.url and same_terms:
             return {"checkout_url": old_session.url, "session_id": existing["session_id"], "tx_id": existing["id"]}
-        if old_session is not None and old_session.status == "open" and not same_offer:
-            # Buyer switches between full price and an accepted offer: close the old payment page first.
+        if old_session is not None and old_session.status == "open" and not same_terms:
+            # Buyer switches price (accepted offer) or delivery: close the old payment page first.
             try:
                 stripe.checkout.Session.expire(existing["session_id"])
             except Exception as e:
@@ -82,6 +85,11 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
     if not payouts_ready(seller):
         raise HTTPException(status_code=409, detail="Il venditore non ha ancora attivato gli incassi: "
                                                     "non è possibile acquistare questo articolo per ora.")
+    options = delivery_options(listing)
+    if not options[data.delivery]:
+        raise HTTPException(status_code=400, detail=(
+            "Questo articolo si riceve solo con spedizione: aggiorna l'app per acquistarlo" if data.delivery == "pickup"
+            else "Il venditore non spedisce questo articolo: puoi solo ritirarlo di persona"))
     price = listing["price"]
     if data.offer_id:
         offer = await db.offers.find_one({"id": data.offer_id, "listing_id": data.listing_id,
@@ -106,9 +114,11 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
     price_cents = int(round(price * 100))
     # App versions that do not show the fee never charge it: nobody pays more than what they saw.
     fee_cents = buyer_fee_cents(price_cents) if data.buyer_fee_shown else 0
+    ships = data.delivery == "shipping"
+    shipping_cents = int(round(options["shipping_price"] * 100)) if ships else 0
     commission = fee_cents / 100
-    total = (price_cents + fee_cents) / 100
-    seller_net = price_cents / 100
+    total = (price_cents + shipping_cents + fee_cents) / 100
+    seller_net = (price_cents + shipping_cents) / 100  # the seller pays the courier
 
     # Escrow (separate charges and transfers): the payment lands on the SCM account and is
     # transferred to the seller only after the handover (see _release_payout).
@@ -151,8 +161,17 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
                     'unit_amount': fee_cents,
                 },
                 'quantity': 1,
-            }] if fee_cents else []),
+            }] if fee_cents else []) + ([{
+                'price_data': {
+                    'currency': 'eur',
+                    'product_data': {'name': 'Spedizione'},
+                    'unit_amount': shipping_cents,
+                },
+                'quantity': 1,
+            }] if shipping_cents else []),
             mode='payment',
+            **({'shipping_address_collection': {'allowed_countries': ['IT']},
+                'phone_number_collection': {'enabled': True}} if ships else {}),
             customer_email=user["email"],
             payment_intent_data=payment_intent_data,
             success_url=success_url,
@@ -187,6 +206,8 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
         "list_price": listing["price"],
         "offer_id": data.offer_id,
         "commission": commission,
+        "delivery": data.delivery,
+        "shipping_price": shipping_cents / 100,
         "total": total,
         "seller_net": seller_net,
         "payout_mode": "escrow",
@@ -201,11 +222,47 @@ async def create_checkout(data: PurchaseRequest, request: Request, user=Depends(
     return {"checkout_url": session.url, "session_id": session.id, "tx_id": tx_id}
 
 
-async def _mark_paid_and_complete(payment_tx: dict, payment_intent_id: Optional[str] = None):
+def _field(obj, name: str):
+    """A field of a Stripe object, whether it behaves like a dict (webhooks) or like an object."""
+    return obj.get(name) if hasattr(obj, "get") else getattr(obj, name, None)
+
+
+def _shipping_address(session) -> Optional[dict]:
+    """Address typed on the Stripe page. Newer API versions keep it in collected_information."""
+    details = (_field(_field(session, "collected_information") or {}, "shipping_details")
+               or _field(session, "shipping_details"))
+    address = _field(details or {}, "address")
+    if not address:
+        return None
+    customer = _field(session, "customer_details") or {}
+    result = {"name": _field(details, "name") or _field(customer, "name") or "",
+              "phone": _field(customer, "phone") or ""}
+    for key in ("line1", "line2", "postal_code", "city", "state", "country"):
+        result[key] = _field(address, key) or ""
+    return result
+
+
+def _address_for(payment_tx: dict, session) -> Optional[dict]:
+    address = _shipping_address(session)
+    if address is None:
+        try:
+            stripe.api_key = STRIPE_API_KEY
+            address = _shipping_address(stripe.checkout.Session.retrieve(payment_tx["session_id"]))
+        except Exception as e:
+            logger.error(f"Lettura indirizzo fallita per {payment_tx['id']}: {e}")
+    if address is None:
+        logger.error(f"Indirizzo di spedizione mancante per il pagamento {payment_tx['id']}")
+    return address
+
+
+async def _mark_paid_and_complete(payment_tx: dict, session):
     """Mark a payment as paid exactly once, then complete the purchase."""
+    payment_intent_id = _field(session, "payment_intent")
     update = {"payment_status": "paid", "status": "completed", "paid_at": datetime.now(timezone.utc).isoformat()}
     if isinstance(payment_intent_id, str) and payment_intent_id:
         update["payment_intent_id"] = payment_intent_id
+    if payment_tx.get("delivery") == "shipping":
+        update["shipping_address"] = _address_for(payment_tx, session)
     result = await db.payment_transactions.update_one(
         {"id": payment_tx["id"], "payment_status": {"$ne": "paid"}},
         {"$set": update}
@@ -233,7 +290,7 @@ async def check_payment_status(session_id: str, request: Request, user=Depends(g
         return {"status": payment_tx.get("status", "pending"), "payment_status": payment_tx["payment_status"], "tx_id": payment_tx["id"]}
 
     if checkout_session.payment_status == "paid":
-        await _mark_paid_and_complete(payment_tx, getattr(checkout_session, "payment_intent", None))
+        await _mark_paid_and_complete(payment_tx, checkout_session)
         return {"status": "complete", "payment_status": "paid", "tx_id": payment_tx["id"]}
 
     if checkout_session.status == "expired":
@@ -319,6 +376,9 @@ async def _complete_purchase(payment_tx: dict):
         "list_price": payment_tx.get("list_price", payment_tx["price"]),
         "offer_id": payment_tx.get("offer_id"),
         "commission": payment_tx["commission"],
+        "delivery": payment_tx.get("delivery", "pickup"),
+        "shipping_price": payment_tx.get("shipping_price", 0),
+        "shipping_address": payment_tx.get("shipping_address"),
         "total": payment_tx["total"],
         "seller_net": payment_tx.get("seller_net", round(payment_tx["price"] - payment_tx["commission"], 2)),
         "payout_mode": payout_mode,
@@ -337,11 +397,14 @@ async def _complete_purchase(payment_tx: dict):
     await db.offers.update_many({"listing_id": payment_tx["listing_id"], "status": {"$in": ["pending", "accepted"]}},
                                 {"$set": {"status": "closed"}})
 
-    system_text = (f"Acquisto completato! Organizzatevi per il ritiro di \"{payment_tx['listing_title']}\". "
+    ships = payment_tx.get("delivery") == "shipping"
+    system_text = (f"Acquisto completato! Il venditore spedisce \"{payment_tx['listing_title']}\" all'indirizzo indicato "
+                   f"nel pagamento. Il denaro resta custodito da Second Chance Market finché il pacco non arriva." if ships else
+                   f"Acquisto completato! Organizzatevi per il ritiro di \"{payment_tx['listing_title']}\". "
                    f"Il pagamento resta custodito da Second Chance Market: il venditore lo riceve dopo la consegna.")
     chat = await _attach_sale_chat(payment_tx, tx_id, system_text)
     core.notify(payment_tx["seller_id"], "Hai venduto!",
-           f"\"{payment_tx['listing_title']}\" è stato pagato. Organizza la consegna in chat.",
+           f"\"{payment_tx['listing_title']}\" è stato pagato. " + ("Trovi l'indirizzo per la spedizione in chat." if ships else "Organizza la consegna in chat."),
            {"type": "chat", "chat_id": chat["id"]})
 
 
@@ -422,7 +485,7 @@ async def stripe_webhook(request: Request):
         if event_type == "checkout.session.expired":
             await _expire_payment(payment_tx)
         elif session.get("payment_status") == "paid":
-            await _mark_paid_and_complete(payment_tx, session.get("payment_intent"))
+            await _mark_paid_and_complete(payment_tx, session)
         return {"status": "ok"}
 
     # Valuation service

@@ -37,6 +37,9 @@ class ListingCreate(BaseModel):
     category: str
     condition: str
     images: List[str] = []
+    pickup: bool = True
+    shipping: bool = False
+    shipping_price: float = 0  # paid by the buyer on top of the price, goes to the seller
     latitude: Optional[float] = None
     longitude: Optional[float] = None
 
@@ -47,6 +50,9 @@ class ListingUpdate(BaseModel):
     category: Optional[str] = None
     condition: Optional[str] = None
     images: Optional[List[str]] = None
+    pickup: Optional[bool] = None
+    shipping: Optional[bool] = None
+    shipping_price: Optional[float] = None
 
 class MessageCreate(BaseModel):
     text: str
@@ -55,6 +61,7 @@ class PurchaseRequest(BaseModel):
     listing_id: str
     origin_url: str = ""  # ignored: kept for older app versions
     offer_id: Optional[str] = None  # pay the price of an accepted offer
+    delivery: str = "pickup"  # "pickup" or "shipping"
     buyer_fee_shown: bool = False  # the app has shown price + buyer protection before paying
 
 class PasswordResetRequest(BaseModel):

@@ -104,6 +104,7 @@ async def release_due_payouts():
 async def _payout_loop():
     while True:
         try:
+            await remind_parcels_due()
             await release_due_payouts()
         except Exception as e:
             logger.error(f"Rilascio automatico pagamenti fallito: {e}")
@@ -128,6 +129,10 @@ async def _get_party_transaction(transaction_id: str, user: dict) -> dict:
     return tx
 
 
+def _ships(tx: dict) -> bool:
+    return tx.get("delivery") == "shipping"
+
+
 def _public_transaction(tx: dict, user: dict) -> dict:
     role = "buyer" if user["id"] == tx["buyer_id"] else "seller"
     status = tx.get("payout_status")
@@ -135,10 +140,14 @@ def _public_transaction(tx: dict, user: dict) -> dict:
         **{k: v for k, v in tx.items() if k not in ("payment_intent_id", "seller_stripe_account", "transfer_id",
                                                      "payout_error", "payout_previous_status", "session_id")},
         "role": role,
-        "can_hand_over": role == "seller" and status == PAYOUT_HELD,
+        "delivery": tx.get("delivery", "pickup"),
+        # The address is only for sending the parcel: the seller stops seeing it once the sale is over.
+        "shipping_address": tx.get("shipping_address") if role == "buyer" or status in PAYOUT_OPEN_STATES else None,
+        "can_hand_over": role == "seller" and status == PAYOUT_HELD and not _ships(tx),
+        "can_ship": role == "seller" and status == PAYOUT_HELD and _ships(tx),
         "can_confirm": role == "buyer" and status in (PAYOUT_HELD, PAYOUT_HANDED_OVER),
         "can_dispute": role == "buyer" and status in (PAYOUT_HELD, PAYOUT_HANDED_OVER),
-        "auto_release_days": AUTO_RELEASE_DAYS,
+        "auto_release_days": SHIPPING_RELEASE_DAYS if _ships(tx) else AUTO_RELEASE_DAYS,
     }
 
 
@@ -158,6 +167,8 @@ async def hand_over(transaction_id: str, user=Depends(get_current_user)):
     tx = await _get_party_transaction(transaction_id, user)
     if user["id"] != tx["seller_id"]:
         raise HTTPException(status_code=403, detail="Solo il venditore può segnare la consegna")
+    if _ships(tx):
+        raise HTTPException(status_code=400, detail="Questo articolo va spedito: indica corriere e codice di tracciamento")
     release_at = datetime.now(timezone.utc) + timedelta(days=AUTO_RELEASE_DAYS)
     result = await db.transactions.update_one(
         {"id": transaction_id, "payout_status": PAYOUT_HELD},
@@ -179,6 +190,71 @@ async def hand_over(transaction_id: str, user=Depends(get_current_user)):
                    f"\"{esc(tx['listing_title'])}\". Apri la chat nell'app per confermare il ritiro o segnalare un "
                    f"problema. Senza risposta il pagamento al venditore si sblocca tra {AUTO_RELEASE_DAYS} giorni.</p>")
     return _public_transaction(await db.transactions.find_one({"id": transaction_id}, {"_id": 0}), user)
+
+
+class ShipmentCreate(BaseModel):
+    carrier: str
+    tracking_code: str
+
+
+@api_router.post("/transactions/{transaction_id}/ship")
+async def ship(transaction_id: str, data: ShipmentCreate, user=Depends(get_current_user)):
+    """Seller: the parcel is on its way. The buyer then has SHIPPING_RELEASE_DAYS to confirm or dispute."""
+    tx = await _get_party_transaction(transaction_id, user)
+    if user["id"] != tx["seller_id"]:
+        raise HTTPException(status_code=403, detail="Solo il venditore può segnare la spedizione")
+    if not _ships(tx):
+        raise HTTPException(status_code=400, detail="Questa vendita prevede il ritiro di persona")
+    carrier, code = data.carrier.strip()[:40], re.sub(r"\s+", "", data.tracking_code)[:60]
+    if not carrier or not re.fullmatch(r"[A-Za-z0-9\-/]{5,60}", code):
+        raise HTTPException(status_code=400, detail="Indica il corriere e un codice di tracciamento valido")
+    now = datetime.now(timezone.utc)
+    release_at = now + timedelta(days=SHIPPING_RELEASE_DAYS)
+    result = await db.transactions.update_one(
+        {"id": transaction_id, "payout_status": PAYOUT_HELD},
+        {"$set": {"payout_status": PAYOUT_HANDED_OVER, "handed_over_at": now.isoformat(),
+                  "carrier": carrier, "tracking_code": code, "auto_release_at": release_at.isoformat()}},
+    )
+    if result.modified_count != 1:
+        raise HTTPException(status_code=400, detail="Questa vendita non è in attesa di spedizione")
+    await _post_system_message(transaction_id,
+        f"Pacco spedito con {carrier}, codice {code}. Acquirente: quando arriva controllalo e conferma, oppure segnala "
+        f"un problema. Senza risposta il pagamento si sblocca da solo tra {SHIPPING_RELEASE_DAYS} giorni.")
+    core.notify(tx["buyer_id"], "Il tuo pacco è partito",
+           f"\"{tx['listing_title']}\" viaggia con {carrier}. Quando arriva, conferma nella chat.",
+           {"type": "transaction", "transaction_id": transaction_id, "chat_id": await _chat_id(transaction_id)})
+    buyer = await db.users.find_one({"id": tx["buyer_id"]}, {"_id": 0, "email": 1, "name": 1})
+    if buyer:
+        core.send_email(buyer["email"], f"Spedito: {tx['listing_title']}",
+                   f"<p>Ciao {esc(buyer.get('name'))},</p><p>\"{esc(tx['listing_title'])}\" è partito con {esc(carrier)}, "
+                   f"codice di tracciamento {esc(code)}.</p><p>Quando arriva, controllalo e conferma nella chat dell'app, "
+                   f"oppure segnala un problema. Senza risposta il pagamento al venditore si sblocca tra "
+                   f"{SHIPPING_RELEASE_DAYS} giorni.</p>")
+    return _public_transaction(await db.transactions.find_one({"id": transaction_id}, {"_id": 0}), user)
+
+
+async def remind_parcels_due():
+    """Three days before the automatic release, ask the buyer whether the parcel has arrived."""
+    now = datetime.now(timezone.utc)
+    due = await db.transactions.find(
+        {"payout_status": PAYOUT_HANDED_OVER, "delivery": "shipping", "release_reminder_at": {"$exists": False},
+         "confirmed_at": {"$exists": False},
+         "auto_release_at": {"$lte": (now + timedelta(days=3)).isoformat()}}, {"_id": 0}).to_list(200)
+    for tx in due:
+        claimed = await db.transactions.update_one(
+            {"id": tx["id"], "release_reminder_at": {"$exists": False}},
+            {"$set": {"release_reminder_at": now.isoformat()}})
+        if claimed.modified_count != 1:
+            continue
+        core.notify(tx["buyer_id"], "È arrivato il pacco?",
+               f"Conferma \"{tx['listing_title']}\" o segnala un problema: tra 3 giorni il pagamento va al venditore.",
+               {"type": "transaction", "transaction_id": tx["id"], "chat_id": await _chat_id(tx["id"])})
+        buyer = await db.users.find_one({"id": tx["buyer_id"]}, {"_id": 0, "email": 1, "name": 1})
+        if buyer:
+            core.send_email(buyer["email"], f"È arrivato \"{tx['listing_title']}\"?",
+                       f"<p>Ciao {esc(buyer.get('name'))},</p><p>Se il pacco non è arrivato o c'è un problema, segnalalo "
+                       f"nella chat dell'app: tra 3 giorni il pagamento passa al venditore in automatico.</p>")
+    return len(due)
 
 
 @api_router.post("/transactions/{transaction_id}/confirm")
@@ -345,11 +421,12 @@ async def my_earnings(user=Depends(get_current_user)):
     sales = await db.transactions.find({"seller_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
     items = []
     for t in sales:
-        net = t.get("seller_net", round(t.get("price", 0) - t.get("commission", 0), 2))
-        commission = round(t.get("price", 0) - net, 2)  # kept from the seller: only on older sales
+        gross = t.get("price", 0) + t.get("shipping_price", 0)
+        net = t.get("seller_net", round(gross - t.get("commission", 0), 2))
+        commission = round(gross - net, 2)  # kept from the seller: only on older sales
         items.append({
             "transaction_id": t["id"], "listing_title": t.get("listing_title", ""),
-            "price": t.get("price", 0), "commission": commission, "seller_net": net,
+            "price": t.get("price", 0), "shipping_price": t.get("shipping_price", 0), "commission": commission, "seller_net": net,
             "payout_mode": t.get("payout_mode", "manual"), "payout_status": t.get("payout_status", "to_pay"),
             "auto_release_at": t.get("auto_release_at"),
             "created_at": t.get("created_at", ""),

@@ -308,6 +308,9 @@ async def delete_account(user=Depends(get_current_user)):
         await db.transactions.update_many({f"{role}_id": user_id}, {"$set": {f"{role}_name": gone}})
         await db.payment_transactions.update_many({f"{role}_id": user_id}, {"$set": {f"{role}_name": gone}})
 
+    for coll in (db.transactions, db.payment_transactions):
+        await coll.update_many({"buyer_id": user_id}, {"$unset": {"shipping_address": ""}})
+
     # Chats stay for the other party, with this user's name and messages removed
     async for chat in db.chats.find({"$or": [{"buyer_id": user_id}, {"seller_id": user_id}]}):
         messages = chat.get("messages", [])

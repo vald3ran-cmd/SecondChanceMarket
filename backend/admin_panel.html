@@ -274,7 +274,9 @@ async function loadSales() {
         actions += '<button class="btn btn-light" data-act="paid" data-id="' + esc(t.id) + '">Segna pagata</button>';
       html += '<tr><td><b>' + esc(t.listing_title) + '</b><div class="muted">' + esc(day(t.created_at)) + '<br>' + esc(t.id) + '</div></td>' +
         '<td>Acquirente: ' + esc(t.buyer_name) + '<br>Venditore: ' + esc(t.seller_name) + '</td>' +
-        '<td>Prezzo ' + euro(t.price) + '<br><span class="muted">Al venditore ' + euro(t.seller_net) + ' · SCM ' + euro(t.commission) + '</span></td>' +
+        '<td>Prezzo ' + euro(t.price) + '<br><span class="muted">Al venditore ' + euro(t.seller_net) + ' · SCM ' + euro(t.commission) + '</span>' +
+        (t.delivery === 'shipping' ? '<br><span class="muted">Spedizione ' + euro(t.shipping_price) +
+          (t.tracking_code ? ' · ' + esc(t.carrier) + ' ' + esc(t.tracking_code) : ' · da spedire') + '</span>' : '') + '</td>' +
         '<td><span class="badge ' + cls + '">' + esc(label) + '</span>' +
         (t.auto_release_at ? '<div class="muted">Sblocco auto: ' + esc(day(t.auto_release_at)) + '</div>' : '') +
         (t.payout_error ? '<div class="muted" style="color:#B23B37">Errore: ' + esc(t.payout_error) + '</div>' : '') +

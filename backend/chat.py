@@ -3,7 +3,7 @@ import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
 from moderation import check_text, ensure_not_blocked, has_blocked
-from listings import _cover
+from listings import _cover, delivery_options
 from escrow import _public_transaction
 
 
@@ -167,11 +167,15 @@ async def my_offers(user=Depends(get_current_user)):
     chats = {c["id"]: c async for c in db.chats.find(
         {"id": {"$in": list({o["chat_id"] for o in offers})}},
         {"_id": 0, "id": 1, "listing_title": 1, "listing_image": 1, "buyer_name": 1, "seller_name": 1})}
+    listings = {l["id"]: l async for l in db.listings.find(
+        {"id": {"$in": list({o["listing_id"] for o in offers})}},
+        {"_id": 0, "id": 1, "pickup": 1, "shipping": 1, "shipping_price": 1})}
     result = []
     for offer in offers:
         chat = chats.get(offer["chat_id"], {})
         received = offer["seller_id"] == user["id"]
         result.append({**_public_offer(offer, user), "received": received,
+                       **delivery_options(listings.get(offer["listing_id"], {})),
                        "listing_title": chat.get("listing_title", ""), "listing_image": chat.get("listing_image"),
                        "other_name": chat.get("buyer_name" if received else "seller_name", "")})
     return result

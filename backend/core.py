@@ -141,6 +141,8 @@ def buyer_fee_cents(price_cents: int) -> int:
 # or open a dispute; then the money is released to the seller automatically.
 AUTO_RELEASE_DAYS = int(os.environ.get('AUTO_RELEASE_DAYS', '3'))
 # Payout states of a sale (transactions.payout_status)
+# Shipped parcels: counted from the day the seller ships, since the arrival is not known.
+SHIPPING_RELEASE_DAYS = int(os.environ.get('SHIPPING_RELEASE_DAYS', '14'))
 PAYOUT_HELD = "held"                # paid, waiting for the handover
 PAYOUT_HANDED_OVER = "handed_over"  # seller says handed over, auto-release scheduled
 PAYOUT_RELEASING = "releasing"      # transfer to the seller in progress

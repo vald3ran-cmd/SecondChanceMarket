@@ -18,6 +18,24 @@ def validate_listing_fields(title: Optional[str], description: Optional[str], pr
         raise HTTPException(status_code=400, detail="Il prezzo deve essere tra 1 e 100.000 €")
 
 
+MAX_SHIPPING_PRICE = 200
+
+
+def delivery_options(listing: dict) -> dict:
+    """How an item can be received. Listings created before shipping existed are pickup only."""
+    shipping = bool(listing.get("shipping", False))
+    return {"pickup": bool(listing.get("pickup", True)), "shipping": shipping,
+            "shipping_price": round(float(listing.get("shipping_price") or 0), 2) if shipping else 0}
+
+
+def validate_delivery(options: dict):
+    if not options["pickup"] and not options["shipping"]:
+        raise HTTPException(status_code=400, detail="Scegli almeno un modo di consegna: ritiro di persona o spedizione")
+    price = options["shipping_price"]
+    if not math.isfinite(price) or price < 0 or price > MAX_SHIPPING_PRICE:
+        raise HTTPException(status_code=400, detail="Il costo di spedizione deve essere tra 0 e 200 €")
+
+
 async def release_expired_reservations():
     """Put back on sale listings whose checkout reservation has expired."""
     now = datetime.now(timezone.utc).isoformat()
@@ -74,6 +92,8 @@ async def create_listing(data: ListingCreate, user=Depends(get_confirmed_user)):
         raise HTTPException(status_code=400, detail="Condizione non valida")
     validate_listing_fields(data.title, data.description, data.price)
     check_text(data.title, data.description)
+    delivery = delivery_options(data.dict())
+    validate_delivery(delivery)
     listing_id = str(uuid.uuid4())
     images, thumbnails = await _store_photos(data.images, listing_id)
     listing = {
@@ -83,6 +103,7 @@ async def create_listing(data: ListingCreate, user=Depends(get_confirmed_user)):
         "price": data.price,
         "category": data.category,
         "condition": data.condition,
+        **delivery,
         "images": images,
         "thumbnails": thumbnails,
         "seller_id": user["id"],
@@ -111,6 +132,7 @@ async def get_listings(
     skip: int = 0,
     limit: int = 20,
     seller_id: Optional[str] = None,
+    shipping: Optional[bool] = None,
     user=Depends(get_optional_user),
 ):
     await release_expired_reservations()
@@ -133,6 +155,8 @@ async def get_listings(
         query["price"]["$lte"] = max_price
     if condition:
         query["condition"] = condition
+    if shipping:
+        query["shipping"] = True
     if seller_id:
         query["seller_id"] = seller_id
         # A seller's page also shows what is reserved or already sold
@@ -204,6 +228,10 @@ async def update_listing(listing_id: str, data: ListingUpdate, user=Depends(get_
     validate_listing_fields(data.title, data.description, data.price)
     check_text(data.title, data.description)
     update_data = {k: v for k, v in data.dict().items() if v is not None}
+    if {"pickup", "shipping", "shipping_price"} & update_data.keys():
+        delivery = delivery_options({**listing, **update_data})
+        validate_delivery(delivery)
+        update_data.update(delivery)
     removed_photos = []
     if "images" in update_data:
         images, thumbnails = await _store_photos(update_data["images"], listing_id, listing)
