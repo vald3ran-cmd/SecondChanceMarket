@@ -141,7 +141,10 @@ async def admin_refund(transaction_id: str, data: AdminRefund, user=Depends(get_
     stripe.api_key = STRIPE_API_KEY
     try:
         if tx.get("payout_status") == PAYOUT_RELEASED and tx.get("transfer_id"):
-            stripe.Transfer.create_reversal(tx["transfer_id"], idempotency_key=f"reverse-{transaction_id}")
+            # Part of the transfer may already be back with us as the fee of a small payout (balance.py).
+            amount = int(round(tx["seller_net"] * 100)) - claimed.get("payout_fee_cents", 0)
+            stripe.Transfer.create_reversal(tx["transfer_id"], amount=amount,
+                                            idempotency_key=f"reverse-{transaction_id}-{amount}")
         refund = stripe.Refund.create(payment_intent=await _payment_intent_for(tx),
                                       metadata={"transaction_id": transaction_id},
                                       idempotency_key=f"refund-{transaction_id}")

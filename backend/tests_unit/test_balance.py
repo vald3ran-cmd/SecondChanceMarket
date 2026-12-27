@@ -148,3 +148,14 @@ def test_balance_needs_an_account(env):
     h, _ = register(c, "Anna", "a@example.com")
     assert c.get("/api/users/me/balance", headers=h).json()["available"] == 0
     assert withdraw(c, h, 0).status_code == 400
+
+
+def test_refund_after_a_small_payout_takes_back_only_what_is_left(env):
+    c, fake = env
+    seller, _, tx = sold(c, fake, 20)
+    assert withdraw(c, seller, 2).status_code == 200
+    admin, uid = register(c, "Staff", "staff@example.com")
+    run(server.db.users.update_one({"id": uid}, {"$set": {"role": "admin"}}))
+    r = c.post(f"/api/admin/transactions/{tx}/refund", headers=admin, json={"note": "x"})
+    assert r.status_code == 200, r.text
+    assert [a["amount"] for a in fake.reversal_args] == [200, 1800] and len(fake.refunds) == 1
