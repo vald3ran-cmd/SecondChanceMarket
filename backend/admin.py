@@ -3,6 +3,7 @@ import core
 from core import *  # noqa: F401,F403  shared config, db, helpers
 from models import *  # noqa: F401,F403
 from escrow import _release_payout, _payment_intent_for, _post_system_message, _chat_id
+from listings import close_offers
 
 
 # --- Admin Routes ---
@@ -62,6 +63,7 @@ async def admin_delete_listing(listing_id: str, user=Depends(get_admin_user)):
     if listing.get("status") in ("reserved", "sold"):
         raise HTTPException(status_code=400, detail="Annuncio in acquisto o venduto: non si può eliminare")
     await db.listings.delete_one({"id": listing_id})
+    await close_offers(listing)
     await asyncio.to_thread(media.delete_photos, listing.get("images", []) + listing.get("thumbnails", []))
     logger.info(f"Admin deleted listing: {listing_id} - {listing.get('title')}")
     return {"message": f"Annuncio '{listing.get('title')}' eliminato"}

@@ -245,6 +245,16 @@ async def update_listing(listing_id: str, data: ListingUpdate, user=Depends(get_
     updated = await db.listings.find_one({"id": listing_id}, {"_id": 0})
     return updated
 
+async def close_offers(listing: dict):
+    """The listing is gone: close its open offers and tell who made them."""
+    open_offers = {"listing_id": listing["id"], "status": {"$in": ["pending", "accepted"]}}
+    buyers = await db.offers.distinct("buyer_id", open_offers)
+    await db.offers.update_many(open_offers, {"$set": {"status": "closed"}})
+    for buyer_id in buyers:
+        core.notify(buyer_id, "Annuncio non più disponibile",
+                    f"\"{listing['title']}\" è stato tolto dalla vendita: la tua offerta è chiusa.", {"type": "offer"})
+
+
 @api_router.delete("/listings/{listing_id}")
 async def delete_listing(listing_id: str, user=Depends(get_current_user)):
     listing = await db.listings.find_one({"id": listing_id})
@@ -256,6 +266,7 @@ async def delete_listing(listing_id: str, user=Depends(get_current_user)):
     result = await db.listings.delete_one({"id": listing_id, "status": {"$in": ["active", "removed"]}})
     if result.deleted_count == 0:
         raise HTTPException(status_code=400, detail="Non puoi eliminare un annuncio in acquisto o già venduto")
+    await close_offers(listing)
     await asyncio.to_thread(media.delete_photos, listing.get("images", []) + listing.get("thumbnails", []))
     return {"message": "Annuncio eliminato"}
 

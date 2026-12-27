@@ -258,3 +258,21 @@ def test_chat_list_without_offers(env):
     chats = c.get(url, headers=seller).json()
     assert len(chats) == 1 and chats[0]["unread"] is True
     assert [m["text"] for m in chats[0]["messages"]] == ["Dove si ritira?"]
+
+
+def test_deleting_a_listing_closes_its_offers(env):
+    c, fake = env
+    seller, _, buyer, buyer_id, lid = setup_pair(c, price=50)
+    offer = c.post(f"/api/listings/{lid}/offers", headers=buyer, json={"amount": 40}).json()
+    assert c.delete(f"/api/listings/{lid}", headers=buyer).status_code == 403
+    assert c.delete(f"/api/listings/{lid}", headers=seller).status_code == 200
+    assert fake.pushes[-1][:2] == (buyer_id, "Annuncio non più disponibile")
+    assert c.get(f"/api/listings/{lid}").status_code == 404
+    mine = c.get("/api/offers", headers=buyer).json()
+    assert [(o["id"], o["status"], o["can_pay"]) for o in mine] == [(offer["id"], "closed", False)]
+    assert c.get(f"/api/chats/{offer['chat_id']}", headers=seller).status_code == 200
+    # In a purchase it cannot be deleted
+    seller2, _ = register(c, "Seller2", "s2@example.com")
+    lid = make_listing(c, seller2)
+    checkout(c, buyer, lid)
+    assert c.delete(f"/api/listings/{lid}", headers=seller2).status_code == 400
