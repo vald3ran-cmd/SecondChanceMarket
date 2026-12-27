@@ -197,7 +197,10 @@
     "communityRules": "Reglas de la Comunidad",
     "logoutTitle": "Cerrar sesión",
     "logoutDesc": "¿Quieres cerrar sesión?",
-    "logoutBtn": "Cerrar sesión"
+    "logoutBtn": "Cerrar sesión",
+    "blockedUsers": "Usuarios bloqueados",
+    "noBlockedUsers": "No has bloqueado a nadie.",
+    "unblock": "Desbloquear"
   },
   "chat": {
     "chats": "Chats",

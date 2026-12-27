@@ -5,7 +5,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
-  MapPin, LogOut, Package, ShoppingBag, Clock, ChevronRight, Users, Shield, BookOpen, Camera, Navigation, Globe, Building2, Languages, X, Check, Wallet, HandCoins
+  MapPin, LogOut, Package, ShoppingBag, Clock, ChevronRight, Users, Shield, BookOpen, Camera, Navigation, Globe, Building2, Languages, X, Check, Wallet, HandCoins, UserX
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -389,6 +389,18 @@ export default function ProfileScreen() {
               <BookOpen size={20} color={COLORS.brand.accent} strokeWidth={1.5} />
             </View>
             <Text style={styles.menuText}>{t('profile.communityRules')}</Text>
+            <ChevronRight size={18} color={COLORS.text.muted} strokeWidth={1.5} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            testID="blocked-users-btn"
+            style={styles.menuItem}
+            onPress={() => router.push('/blocked')}
+          >
+            <View style={styles.menuIcon}>
+              <UserX size={20} color={COLORS.status.error} strokeWidth={1.5} />
+            </View>
+            <Text style={styles.menuText}>{t('profile.blockedUsers')}</Text>
             <ChevronRight size={18} color={COLORS.text.muted} strokeWidth={1.5} />
           </TouchableOpacity>
         </View>

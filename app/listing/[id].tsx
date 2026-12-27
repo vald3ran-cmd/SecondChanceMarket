@@ -6,13 +6,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  ArrowLeft, MapPin, Tag, Shield, Clock, CreditCard, Edit3, MessageCircle, HandCoins, X
+  ArrowLeft, MapPin, Tag, Shield, Clock, CreditCard, Edit3, MessageCircle, HandCoins, MoreHorizontal, X
 } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
 import { ConfirmEmailBanner } from '../../src/components/ConfirmEmailBanner';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
 import { payListing, euro } from '../../src/checkout';
+import { showSafetyMenu } from '../../src/safety';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../../src/theme';
 
 const { width } = Dimensions.get('window');
@@ -212,6 +213,21 @@ export default function ListingDetailScreen() {
               <Edit3 size={20} color={COLORS.text.primary} strokeWidth={1.5} />
             </TouchableOpacity>
           )}
+          {!isOwner && user && (
+            <TouchableOpacity
+              testID="listing-more-btn"
+              accessibilityLabel="Segnala o blocca"
+              style={styles.editBtn}
+              onPress={() => showSafetyMenu(router, {
+                userId: listing.seller_id,
+                name: listing.seller_name,
+                report: { type: 'listing', id: listing.id },
+                onChange: blocked => { if (blocked) router.back(); },
+              })}
+            >
+              <MoreHorizontal size={20} color={COLORS.text.primary} strokeWidth={1.5} />
+            </TouchableOpacity>
+          )}
           {isSold && (
             <View style={styles.soldBanner}>
               <Text style={styles.soldText}>{listing.status === 'reserved' ? 'IN ACQUISTO' : 'VENDUTO'}</Text>
@@ -267,7 +283,7 @@ export default function ListingDetailScreen() {
             <View style={styles.commissionInfo}>
               <Text style={styles.commissionLabel}>Pagamento protetto</Text>
               <Text style={styles.protectText}>
-                Paghi solo il prezzo, senza commissioni. Il venditore riceve i soldi dopo che hai ritirato l’oggetto:
+                Paghi solo il prezzo dell’oggetto. Il venditore riceve i soldi dopo che hai ritirato l’oggetto:
                 se non è come descritto puoi segnalarlo e ti rimborsiamo.
               </Text>
             </View>

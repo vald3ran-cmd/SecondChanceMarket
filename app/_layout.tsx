@@ -83,6 +83,8 @@ export default function RootLayout() {
               <Stack.Screen name="payment-cancel" />
               <Stack.Screen name="earnings" />
               <Stack.Screen name="offers" />
+              <Stack.Screen name="blocked" />
+              <Stack.Screen name="report" />
               <Stack.Screen name="chat/[id]" />
             </Stack>
           </ActivityProvider>

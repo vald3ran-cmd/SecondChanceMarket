@@ -5,11 +5,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Send, PackageCheck, ShieldAlert, CircleCheck, Star, X } from 'lucide-react-native';
+import { ArrowLeft, Send, PackageCheck, ShieldAlert, CircleCheck, Star, X, MoreHorizontal } from 'lucide-react-native';
 import { Watermark } from '../../src/components/Watermark';
 import { useAuth } from '../../src/auth';
 import { api } from '../../src/api';
 import { euro } from '../../src/checkout';
+import { showSafetyMenu } from '../../src/safety';
 import { COLORS, SPACING, RADIUS, SHADOW } from '../../src/theme';
 
 type Message = {
@@ -39,6 +40,7 @@ type ChatData = {
   seller_name: string;
   messages: Message[];
   transaction?: Transaction | null;
+  blocked_by_me?: boolean;
 };
 
 const DISPUTE_REASONS = [
@@ -257,6 +259,25 @@ export default function ChatDetailScreen() {
             {chat?.listing_title}{chat?.listing_price != null && !chat?.transaction ? ` · ${euro(chat.listing_price)}` : ''}
           </Text>
         </TouchableOpacity>
+        {chat && (
+          <TouchableOpacity
+            testID="chat-more-btn"
+            accessibilityLabel="Segnala o blocca"
+            style={styles.backBtn}
+            onPress={() => {
+              const otherId = chat.buyer_id === user?.id ? chat.seller_id : chat.buyer_id;
+              showSafetyMenu(router, {
+                userId: otherId,
+                name: otherName,
+                report: { type: 'user', id: otherId },
+                blocked: chat.blocked_by_me,
+                onChange: () => { loadChat(); },
+              });
+            }}
+          >
+            <MoreHorizontal size={22} color={COLORS.text.primary} strokeWidth={1.5} />
+          </TouchableOpacity>
+        )}
       </View>
 
       {renderSalePanel()}
@@ -282,7 +303,9 @@ export default function ChatDetailScreen() {
           }
         />
 
-        <View style={styles.inputBar}>
+        {chat?.blocked_by_me ? (
+          <Text style={styles.safetyNote}>Hai bloccato questa persona: per scriverle, sbloccala dal menu in alto.</Text>
+        ) : <View style={styles.inputBar}>
           <TextInput
             testID="chat-input"
             style={styles.textInput}
@@ -301,7 +324,7 @@ export default function ChatDetailScreen() {
           >
             <Send size={18} color={COLORS.text.inverse} strokeWidth={1.5} />
           </TouchableOpacity>
-        </View>
+        </View>}
       </KeyboardAvoidingView>
 
       <Modal visible={disputeVisible} transparent animationType="slide" onRequestClose={() => setDisputeVisible(false)}>

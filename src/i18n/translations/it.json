@@ -197,7 +197,10 @@
     "communityRules": "Regole Community",
     "logoutTitle": "Esci",
     "logoutDesc": "Vuoi uscire dal tuo account?",
-    "logoutBtn": "Esci dall'account"
+    "logoutBtn": "Esci dall'account",
+    "blockedUsers": "Utenti bloccati",
+    "noBlockedUsers": "Non hai bloccato nessuno.",
+    "unblock": "Sblocca"
   },
   "chat": {
     "chats": "Chat",

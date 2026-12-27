@@ -151,6 +151,10 @@ export const api = {
   createReport: (data: { reported_type: string; reported_id: string; reason: string; description?: string }) =>
     request('/reports', { method: 'POST', body: JSON.stringify(data) }),
 
+  blockUser: (id: string) => request(`/users/${id}/block`, { method: 'POST' }),
+  unblockUser: (id: string) => request(`/users/${id}/block`, { method: 'DELETE' }),
+  getBlockedUsers: () => request('/users/me/blocked'),
+
   // Ratings
   createRating: (data: { transaction_id: string; rating: number; comment?: string }) =>
     request('/ratings', { method: 'POST', body: JSON.stringify(data) }),

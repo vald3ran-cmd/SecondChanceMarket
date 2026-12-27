@@ -197,7 +197,10 @@
     "communityRules": "Community Rules",
     "logoutTitle": "Logout",
     "logoutDesc": "Do you want to log out?",
-    "logoutBtn": "Log out"
+    "logoutBtn": "Log out",
+    "blockedUsers": "Blocked users",
+    "noBlockedUsers": "You haven't blocked anyone.",
+    "unblock": "Unblock"
   },
   "chat": {
     "chats": "Chats",
